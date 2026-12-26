@@ -1,3 +1,4 @@
+const { openPage } = require('./lib/navigation.cjs');
 // Built React/CSS with isolated AA API-shaped model, account and activity fixtures.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
 const {chromium}=require(process.env.QUOTA_PLAYWRIGHT_MODULE||'playwright');
@@ -57,7 +58,7 @@ async function main(){
   browser=await chromium.launch({channel:'msedge',headless:true});const checks=[];
   for(const mode of ['light','dark'])for(const width of [1024,1360]){
    const page=await browser.newPage({viewport:{width,height:900},colorScheme:mode,reducedMotion:'reduce'}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(base);
-   const go=async name=>{await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name,exact:true}).click();await page.getByRole('heading',{name,level:1,exact:true}).waitFor();};
+   const go = name => openPage(page, name);
    await go('AI 模型');
    const chart=page.getByRole('region',{name:'Intelligence Index vs. Cost per Task',exact:true});
    await chart.locator('.task-scatter[data-measured="true"] .task-plot-point').first().waitFor();
@@ -216,8 +217,8 @@ async function main(){
    await page.getByRole('navigation',{name:'设置分类'}).getByRole('button',{name:'外观与窗口',exact:true}).click();
    await page.locator('.appearance-settings').waitFor();await overflow(page);assert.deepEqual(errors,[]);checks.push({mode,width,configurations:snapshot.models.length,plotted:rows.length,passed:true});await page.close();
   }
-  for(const scenario of ['empty','untimed','paused','waiting']){const page=await browser.newPage({viewport:{width:1024,height:768}});await page.goto(base+'?speedCase='+scenario);await page.getByRole('navigation').getByRole('button',{name:'输出速度',exact:true}).click();if(['empty','untimed'].includes(scenario)){await page.getByText('这个范围还没有速度记录',{exact:true}).waitFor();assert.equal(await page.locator('.speed-plot').count(),0);}else await page.locator('.speed-plot').waitFor();await overflow(page);await page.close();}
-  const live=await browser.newPage();await live.goto(base);await live.getByRole('navigation').getByRole('button',{name:'输出速度',exact:true}).click();await live.locator('.speed-plot').waitFor();
+  for(const scenario of ['empty','untimed','paused','waiting']){const page=await browser.newPage({viewport:{width:1024,height:768}});await page.goto(base+'?speedCase='+scenario);await openPage(page, '输出速度');if(['empty','untimed'].includes(scenario)){await page.getByText('这个范围还没有速度记录',{exact:true}).waitFor();assert.equal(await page.locator('.speed-plot').count(),0);}else await page.locator('.speed-plot').waitFor();await overflow(page);await page.close();}
+  const live=await browser.newPage();await live.goto(base);await openPage(live, '输出速度');await live.locator('.speed-plot').waitFor();
   await live.evaluate(async()=>{window.demoSpeedReport=await window.__TAURI_INTERNALS__.invoke('get_output_speed',{days:7});window.demoFrozenReads=0;const original=window.__TAURI_INTERNALS__.invoke;window.__TAURI_INTERNALS__.invoke=async(name,args)=>{if(name==='get_output_speed')await new Promise(resolve=>setTimeout(resolve,1300));const value=await original(name,args);if(name==='get_output_speed')window.demoFrozenReads++;return value;};});
   await live.getByRole('button',{name:'重新读取输出记录',exact:true}).click();await live.waitForFunction(()=>window.demoFrozenReads>0);await live.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   await live.locator('.speed-plot svg').focus();await live.keyboard.press('ArrowLeft');const inspected=await live.getByRole('tooltip').textContent();

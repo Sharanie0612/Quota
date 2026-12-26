@@ -5,7 +5,7 @@ import {
   timeAgo,
 } from "../lib/format";
 import { toast } from "../lib/store";
-import { balanceBreakdown, isSubscriptionAccount } from "../lib/accountOverview";
+import { accountFlags, balanceBreakdown, isSubscriptionAccount } from "../lib/accountOverview";
 import type { AccountTrend, AccountView, HistoryPoint } from "../lib/types";
 import { ProviderLogo } from "./logos";
 import {
@@ -61,6 +61,7 @@ function Sparkline({ points, low }: { points: HistoryPoint[]; low?: boolean }) {
 export function AccountCard({
   account,
   busy,
+  refreshBlocked = busy,
   trend,
   onRefresh,
   onEdit,
@@ -68,6 +69,7 @@ export function AccountCard({
 }: {
   account: AccountView;
   busy: boolean;
+  refreshBlocked?: boolean;
   trend?: AccountTrend;
   onRefresh: () => void;
   onEdit: () => void;
@@ -103,7 +105,8 @@ export function AccountCard({
     }
   };
 
-  const statusBadge = account.status.balanceError && account.balanceMode !== "manual" ? <Badge tone="amber">同步异常</Badge> : account.low || balance?.usable === false ? (
+  const flags = accountFlags(account);
+  const statusBadge = flags.failed ? <Badge tone="amber">同步异常</Badge> : flags.low ? (
     <Badge tone="red">{isPlan ? "额度不足" : "余额不足"}</Badge>
   ) : balance?.source === "manual" && !hasSubscriptionWindows ? (
     <Badge>{account.balanceMode !== "manual" && !account.status.lastChecked ? "待同步" : "手动记录"}</Badge>
@@ -197,7 +200,7 @@ export function AccountCard({
           tone="error"
           actions={
             <>
-              <Button size="sm" disabled={busy} onClick={onRefresh}>
+              <Button size="sm" disabled={refreshBlocked} onClick={onRefresh}>
                 重试
               </Button>
               <Button size="sm" onClick={onUseManual}>
@@ -245,7 +248,7 @@ export function AccountCard({
       <div className="card-foot">
         <span className="meta">更新于 {timeAgo(account.status.lastChecked)}{balance?.source === "manual" ? isPlan ? " · 手动额度" : " · 手动余额" : ""}</span>
         <div className="account-actions">
-          <Button size="sm" disabled={busy} onClick={onRefresh}><IconRefresh size={16} className={busy ? "spin" : ""}/>{busy ? "刷新中" : "刷新"}</Button>
+          <Button size="sm" disabled={refreshBlocked} onClick={onRefresh}><IconRefresh size={16} className={busy ? "spin" : ""}/>{busy ? "刷新中" : "刷新"}</Button>
           <Button size="sm" onClick={onEdit}><IconPencil size={16}/>编辑</Button>
           <Button size="sm" variant="primary" disabled={!account.effectiveRechargeUrl} onClick={() => void openUrl(account.effectiveRechargeUrl,isPlan ? "订阅" : "充值")}><IconArrowUpRight size={16}/>{isPlan ? "管理订阅" : "充值"}</Button>
         </div>
@@ -277,7 +280,7 @@ export function LowBalanceBanner({
   accounts: AccountView[];
   trends?: Record<string, AccountTrend>;
 }) {
-  const low = accounts.filter((a) => a.low || a.status.balance?.usable === false);
+  const low = accounts.filter(a => accountFlags(a).low);
   if (low.length === 0) return null;
   const urgent = low
     .map((a) => ({ label: a.label, days: trends?.[a.id]?.daysLeft ?? null }))

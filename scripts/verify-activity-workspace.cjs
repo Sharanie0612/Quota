@@ -1,3 +1,4 @@
+const { openPage } = require('./lib/navigation.cjs');
 // Real production React UI with synthetic source identities and records.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require(process.env.QUOTA_PLAYWRIGHT_MODULE||'playwright');
@@ -7,7 +8,7 @@ async function main(){
  const browser=await chromium.launch({executablePath:process.env.QUOTA_BROWSER_PATH||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});const errors=[];const checks=[];
  try{
   const page=await browser.newPage({viewport:{width:1360,height:1000},locale:'zh-CN',timezoneId:'Asia/Shanghai'});page.on('pageerror',e=>errors.push(e.message));
-  const go=async(name)=>{await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name,exact:true}).click();await page.getByRole('heading',{name,exact:true,level:1}).waitFor();};
+  const go = name => openPage(page, name);
   const total=async(value)=>{await page.locator(`.activity-summary-primary b[title="${value.toLocaleString('zh-CN')}"]`).waitFor();};
   const overflow=async()=>{const value=await page.locator('.main').evaluate(el=>({client:el.clientWidth,scroll:el.scrollWidth,content:el.querySelector('.content').clientWidth,contentScroll:el.querySelector('.content').scrollWidth}));assert(value.scroll<=value.client+1&&value.contentScroll<=value.content+1,JSON.stringify(value));};
 
@@ -29,6 +30,19 @@ async function main(){
   for(const name of ['用量概览','模型占比'])assert(await page.getByRole('region',{name,exact:true}).isVisible());
   await page.getByRole('group',{name:/Token 平滑曲线图/}).waitFor();
   await page.getByRole('group',{name:/每日 Token 热力图/}).waitFor();
+
+  await page.getByRole('tab', { name: '7 天', exact: true }).click();
+  await total(89000);
+  const inactiveDay = page.locator('.heatmap-cell[aria-label*="无使用记录"]').first();
+  const day = (await inactiveDay.getAttribute('aria-label')).slice(0, 10);
+  await inactiveDay.click();
+  await total(0);
+  assert.match(await page.locator('.activity-summary-toolbar').innerText(), new RegExp(day));
+  await page.getByRole('button', { name: '返回总览' }).click();
+  await total(89000);
+  await page.getByRole('tab', { name: '全部历史', exact: true }).click();
+  await total(89000);
+  checks.push('selected days scope the summary and shares together, including empty days');
 
   assert.deepEqual((await vendor.locator('option').allTextContents()).sort(),['全部厂商','OpenAI','Anthropic','DeepSeek'].sort());
   const agents=await software.locator('option').allTextContents();
@@ -92,7 +106,7 @@ async function main(){
   await page.locator('.source-unsaved').getByRole('button',{name:'保存设置',exact:true}).click();await page.locator('.source-unsaved').waitFor({state:'hidden'});await page.locator('.toast').waitFor({state:'hidden'});await overflow();await page.screenshot({path:path.join(output,'sources-1024.png'),animations:'disabled'});checks.push('unified source settings, persisted Multica opt-in, excluded SSH affects totals, identified WSL starts unselected, source history retained');
   for(const tab of ['外观与窗口','同步与备份','提醒与更新','关于与安全']){await page.getByRole('navigation',{name:'设置分类'}).getByRole('button',{name:tab,exact:true}).click();await overflow();}
   await page.getByRole('navigation',{name:'设置分类'}).getByRole('button',{name:'外观与窗口',exact:true}).click();await page.locator('.appearance-settings').getByRole('tab',{name:'深色',exact:true}).click();await go('Token 活动');await total(61000);await overflow();await page.screenshot({path:path.join(output,'activity-dark.png'),animations:'disabled'});
-  await go('账户总览');await page.getByRole('button',{name:'添加账户',exact:true}).click();await page.getByRole('dialog').waitFor();assert.match(await page.getByRole('dialog').innerText(),/API Key 在哪拿/);await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click();await go('AI 模型');await page.locator('.task-page-heading').waitFor();await overflow();checks.push('1024/1360 light/dark layouts and account form/model page preserved');
+  await go('账户总览');await page.getByRole('button',{name:'添加账户',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'API Key 在哪拿？',exact:true}).waitFor();await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click();await go('AI 模型');await page.locator('.task-page-heading').waitFor();await overflow();checks.push('1024/1360 light/dark layouts and account form/model page preserved');
   assert.deepEqual(errors,[]);fs.writeFileSync(path.join(output,'checks.json'),JSON.stringify({checks,errors},null,2));console.log(checks.map(c=>'PASS '+c).join('\n'));
  }finally{await browser.close();}
 }

@@ -58,7 +58,12 @@ async fn main() {
     keyring.reads.lock().unwrap().clear();
     assert!(accounts::has_low_balance(&state, &original));
     assert!(keyring.reads.lock().unwrap().is_empty());
-    assert!(accounts::view(&state, &original).low);
+    let reads = || keyring.read_count.load(std::sync::atomic::Ordering::Relaxed);
+    let before_view = reads();
+    let view = accounts::view(&state, &original);
+    assert!(view.low && view.has_key);
+    assert!(!view.has_admin_key && !view.has_access_key && !view.has_console_cookie);
+    assert_eq!(reads() - before_view, 1, "read the stored credential once per view");
     assert!(sample(&state, &original, "2026-11-01T00:00:00Z").is_none());
 
     fields["id"] = json!(id);

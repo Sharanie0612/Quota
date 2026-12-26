@@ -1,3 +1,4 @@
+.expense-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
 .usage-simple {gap:20px;}
 .usage-heading,.usage-heading>div,.usage-toolbar,.usage-date-control,.usage-analysis-heading,.usage-analysis-actions,.usage-history-tools,.usage-ledger-context {display:flex;align-items:center;gap:12px;}
 .usage-heading,.usage-analysis-heading,.usage-ledger-context {justify-content:space-between;}

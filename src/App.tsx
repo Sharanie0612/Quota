@@ -1,24 +1,25 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { AccountSheet } from "./components/AccountSheet";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { IconPlus, IconRefresh } from "./components/icons";
 import { Button, Notice } from "./components/ui";
 import { api, events } from "./lib/api";
 import { money } from "./lib/format";
-import { overviewState } from "./lib/accountOverview";
-import { toast, useAccounts, useSettings } from "./lib/store";
+import { accountGroups, overviewState } from "./lib/accountOverview";
+import { toast, useSettings } from "./lib/store";
+import { useAccounts } from "./lib/useAccounts";
 import { ToastStack } from "./components/ToastStack";
-import type { AccountView, AppInfo, ProviderView } from "./lib/types";
+import type { AccountView, AppInfo } from "./lib/types";
 import { AccountsView } from "./views/AccountsView";
-import type { SettingsSection } from "./views/settings/sections";
+import { useWorkspaceNavigation } from "./lib/useWorkspaceNavigation";
 import {useMaterialLight} from './lib/useMaterialLight';
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
-import { isWorkspacePage, workspacePages, type WorkspacePage } from "./lib/workspacePages";
+import { workspacePages } from "./lib/workspacePages";
 import {useSidebarMotion} from './lib/useSidebarMotion';
 import { WindowControls } from "./components/WindowControls";
 import { WorkspaceToolbar } from "./components/WorkspaceToolbar";
 import { setAppearance, useAppearance } from './lib/appearance';
 import { LaunchAnimation } from './components/LaunchAnimation';
 
+const AccountSheet = lazy(() => import("./components/AccountSheet").then(m => ({ default: m.AccountSheet })));
 const ActivityView = lazy(() => import("./views/ActivityView").then(m => ({ default: m.ActivityView })));
 const UsageCostsView = lazy(() => import("./views/UsageCostsView").then(m => ({ default: m.UsageCostsView })));
 const AiModelsHub = lazy(() => import("./views/AiModelsHub").then(m => ({ default: m.AiModelsHub })));
@@ -28,22 +29,14 @@ const SettingsView = lazy(() => import("./views/SettingsView").then(m => ({ defa
 export default function App() {
   const appearance=useAppearance();
   const sidebarMotion=useSidebarMotion(appearance.collapsed,appearance.reducedMotion,appearance.glass&&appearance.reduceEffects);
-  const { accounts, loading, refreshing, reload, refreshAll, refreshOne } = useAccounts();
+  const { accounts, loading, error, refreshing, refreshingId, reload, refreshAll, refreshOne } = useAccounts();
   const { settings, update } = useSettings();
 
-  const [settingsSection,setSettingsSection]=useState<SettingsSection>("appearance");
-  const [view, setView] = useState<WorkspacePage>("accounts");
-  const openSettings = (section: SettingsSection) => {
-    setSettingsSection(section);
-    setView("settings");
-  };
+  const { view, navigate, contentRef, settingsSection, setSettingsSection, openSettings,
+    pendingFocus, setPendingFocus } = useWorkspaceNavigation();
   const light=useMaterialLight(appearance.material==='liquid'&&!appearance.reducedMotion,view+':'+appearance.collapsed);
-  const contentRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {contentRef.current?.scrollTo({top:0});}, [view, settingsSection]);
-  const [providers, setProviders] = useState<ProviderView[]>([]);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [sheetFor, setSheetFor] = useState<{ account: AccountView | null; mode?: "manual" } | null>(null);
-  const [pendingFocus, setPendingFocus] = useState<string | null>(null);
 
   useEffect(() => {
     const report=(event:Event)=>void api.reportBenchmarkSmoke((event as CustomEvent).detail).catch(()=>undefined);
@@ -52,13 +45,7 @@ export default function App() {
   },[]);
 
   useEffect(() => {
-    api.listProviders().then(setProviders).catch((e) => console.error(e));
     api.appInfo().then(setInfo).catch(() => undefined);
-    const navigation = events.onNavigateMain(page => { if (isWorkspacePage(page)) setView(page); });
-    const un = events.onFocusAccount((id) => {
-      setView("accounts");
-      setPendingFocus(id);
-    });
     // 刷新时余额明显上涨：提示一次，不打断操作
     const unRecharge = events.onRechargeDetected((e) => {
       toast(
@@ -66,8 +53,6 @@ export default function App() {
       );
     });
     return () => {
-      void navigation.then(stop => stop());
-      void un.then((f) => f());
       void unRecharge.then((f) => f());
     };
   }, []);
@@ -80,24 +65,21 @@ export default function App() {
       setSheetFor({ account: target });
       setPendingFocus(null);
     }
-  }, [pendingFocus, accounts]);
+  }, [pendingFocus, accounts, setPendingFocus]);
 
-  const { low, failed, pending } = overviewState(accounts);
+  const { low } = overviewState(accounts);
+  const groups = accountGroups(accounts);
   const { title, wide } = workspacePages[view];
-  const status = [
-    low && low + " 个额度不足",
-    failed && failed + " 个同步异常",
-    pending && pending + " 个待查询",
-  ].filter(Boolean).join(" · ") || "状态正常";
-  const accountSummary = loading ? "正在读取账户…" : accounts.length ? accounts.length + " 个账户 · " + status : "还没有添加账户";
+  const accountSummary = error && !accounts.length ? "暂时无法读取账户" : loading ? "正在读取账户…"
+    : accounts.length ? `${groups.balances.length} 个余额账户 · ${groups.subscriptions.length} 个订阅账户` : "还没有添加账户";
   const addAccount = () => setSheetFor({ account: null });
-  const finishEdit = () => { setSheetFor(null); void reload(); };
+  const finishEdit = () => setSheetFor(null);
   const openSources = () => openSettings("sources");
 
   function renderPage() {
     switch (view) {
       case "accounts":
-        return <AccountsView accounts={accounts} loading={loading} refreshing={refreshing}
+        return <AccountsView accounts={accounts} groups={groups} loading={loading} refreshingId={refreshingId} error={error} onRetry={reload}
           onRefreshOne={refreshOne} onAdd={addAccount} onEdit={(account, mode) => setSheetFor({ account, mode })}/>;
       case "costs":
         return <UsageCostsView title={title}/>;
@@ -119,20 +101,20 @@ export default function App() {
       <div className="window-drag-region" data-tauri-drag-region aria-hidden="true"/>
       <WindowControls/>
       <WorkspaceSidebar page={view} collapsed={appearance.collapsed} count={accounts.length} lowCount={low}
-        version={info?.version} onNavigate={setView} onToggle={() => {
+        version={info?.version} onNavigate={navigate} onToggle={() => {
           sidebarMotion.capture();
           setAppearance({ collapsed: !appearance.collapsed });
         }}/>
 
       <main ref={sidebarMotion.ref} className={wide ? "main main-wide" : "main"}>
-        <WorkspaceToolbar onUsage={() => setView("costs")} onSync={() => openSettings("sync")}/>
+        <WorkspaceToolbar onUsage={() => navigate("costs")} onSync={() => openSettings("sync")}/>
         <div className="content" ref={contentRef}>
           <div className="view-transition" key={view}>
             {!wide && <header className="page-heading content-inner">
               <div className="page-heading-text"><h1>{title}</h1>{view === "accounts" && <p>{accountSummary}</p>}</div>
               {view === "accounts" && <div className="page-actions">
                 <Button size="sm" onClick={() => void refreshAll()} disabled={refreshing || accounts.length === 0}>
-                  <IconRefresh size={13} className={refreshing ? "spin" : ""}/>{refreshing ? "刷新中…" : "刷新全部"}
+                  <IconRefresh size={13} className={refreshingId === "*" ? "spin" : ""}/>{refreshingId === "*" ? "刷新中…" : "刷新全部"}
                 </Button>
                 <Button size="sm" variant="primary" onClick={addAccount}><IconPlus size={13}/>添加账户</Button>
               </div>}
@@ -152,9 +134,11 @@ export default function App() {
         </div>
       </main>
 
-      {sheetFor && <AccountSheet providers={providers} initial={sheetFor.account} initialBalanceMode={sheetFor.mode}
+      {sheetFor && <Suspense fallback={null}>
+        <AccountSheet key={sheetFor.account?.id ?? "new"} initial={sheetFor.account} initialBalanceMode={sheetFor.mode}
         defaultThreshold={settings?.defaultLowThreshold ?? 20} onClose={() => setSheetFor(null)}
-        onSaved={finishEdit} onDeleted={finishEdit}/>}
+        onSaved={finishEdit} onDeleted={finishEdit}/>
+      </Suspense>}
       <ToastStack/>
     </div>
   );

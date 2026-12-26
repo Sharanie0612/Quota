@@ -2,11 +2,12 @@ use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi, Crede
 use std::{
     any::Any,
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::{atomic::{AtomicUsize, Ordering}, Arc, Mutex},
 };
 #[derive(Clone, Default)]
 pub struct MemoryKeyring {
     data: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    pub read_count: Arc<AtomicUsize>,
     pub reads: Arc<Mutex<std::collections::BTreeSet<String>>>,
     pub fail_write: Arc<Mutex<Option<String>>>,
 }
@@ -39,6 +40,7 @@ impl CredentialApi for Entry {
         Ok(())
     }
     fn get_secret(&self) -> keyring::Result<Vec<u8>> {
+        self.store.read_count.fetch_add(1, Ordering::Relaxed);
         self.store.reads.lock().unwrap().insert(self.key.clone());
         self.store
             .data

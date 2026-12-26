@@ -1,3 +1,4 @@
+const { openPage } = require('./lib/navigation.cjs');
 // Exercise the built UI, including actual timer deadlines and theme/font inheritance.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -6,10 +7,7 @@ const {chromium} = require(process.env.QUOTA_PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.QUOTA_PREVIEW_URL || 'http://127.0.0.1:4187/';
 const out = path.resolve(process.env.QUOTA_UI_OUTPUT || 'target/feedback-ui');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-const go = async (page, name) => {
-  await page.getByRole('navigation', {name:'主导航'}).getByRole('button', {name, exact:true}).click();
-  await page.getByRole('heading', {name, level:1, exact:true}).waitFor();
-};
+const go = openPage;
 const textStyle = node => {
   const s = getComputedStyle(node);
   return {font:s.fontFamily, size:s.fontSize, weight:s.fontWeight, line:s.lineHeight, tracking:s.letterSpacing, color:s.color};
@@ -29,7 +27,7 @@ async function main() {
       const body = await page.locator('body').evaluate(textStyle);
       assert.equal(body.size, '14px'); assert.equal(body.tracking, 'normal');
       const headings = [];
-      for (const view of ['账户总览','我的使用','AI 模型','Token 活动','输出速度','设置']) {
+      for (const view of ['账户总览','用量与费用','AI 模型','Token 活动','输出速度','设置']) {
         await go(page,view);
         const heading = await page.getByRole('heading',{name:view,level:1,exact:true}).evaluate(textStyle);
         assert.equal(heading.size,'26px', theme+' / '+view);

@@ -9,11 +9,10 @@ import {ProviderLogo} from './logos';
 import {Button,EmptyState,Notice,Seg} from './ui';
 import {IconWallet} from './icons';
 
-export function UsageOverview({activity,finance,from,to,vendor,rates,onAdd,onVendor,onExport}:{activity:ActivityReport;finance:VendorCostReport;from:string;to:string;vendor:string;rates:MonthlyUsageRate[];onAdd:()=>void;onVendor:(id:string)=>void;onExport:(contents:string,suffix:string)=>void}){
+export function UsageOverview({activity,finance,rows,from,to,vendor,rates,onAdd,onVendor,onExport}:{activity:ActivityReport;finance:VendorCostReport;rows:ReturnType<typeof vendorRows>;from:string;to:string;vendor:string;rates:MonthlyUsageRate[];onAdd:()=>void;onVendor:(id:string)=>void;onExport:(contents:string,suffix:string)=>void}){
   const [grain,setGrain]=useState('auto'),[metric,setMetric]=useState<'money'|'tokens'>('money');
   const actualGrain:UsageGrain=grain==='auto'?(from==='1900-01-01'||to==='9999-12-31'||Date.parse(to)-Date.parse(from)>120*86400000?'month':Date.parse(to)-Date.parse(from)>45*86400000?'week':'day'):grain as UsageGrain;
   const result=useMemo(()=>usageBuckets(finance.expenses,activity.daily,from,to,actualGrain,'RMB',vendor,rates),[finance,activity,from,to,actualGrain,vendor,rates]);
-  const rows=useMemo(()=>vendorRows(activity.models,finance,from,to,rates).filter(row=>!vendor||row.id===vendor),[activity,finance,from,to,rates,vendor]);
   const hasCost=result.buckets.some(row=>row.hasCost),missing=result.buckets.some(row=>row.missingFx);
   const total=!hasCost||missing||result.error?null:result.buckets.reduce((sum,row)=>sum+row.subscription+row.usage,0);
   const covered=rows.reduce((sum,row)=>sum+row.covered.total,0);

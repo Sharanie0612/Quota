@@ -216,10 +216,7 @@ pub fn api_snippet(
     if base.trim().is_empty() {
         return Err("该账户还没有填写 Base URL，无法生成调用示例（可在「编辑」里补上）".into());
     }
-    let key = secrets::get_secrets(&account.id)?
-        .api_key
-        .filter(|k| !k.trim().is_empty())
-        .ok_or_else(|| "该账户还没有保存 API Key".to_string())?;
+    let key = secrets::get_api_key(&account.id)?;
 
     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
     // 注意 format! 里 JSON 的花括号要写成 {{ }}

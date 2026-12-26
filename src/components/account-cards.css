@@ -1,3 +1,14 @@
+.account-form { border: 0; padding: 0; margin: 0; min-width: 0; }
+.summary-bar.account-summary {
+  gap: 0;
+  padding: 16px 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+}
+.account-summary.summary-bar .stat { border: 0; border-radius: 0; padding: 0 20px; }
+.account-summary.summary-bar .stat + .stat { border-left: 1px solid var(--border); }
+.account-filters { display: flex; margin: 0 0 18px; }
 .account-group + .account-group { margin-top: 24px; }
 .account-group-title { display: flex; gap: 8px; align-items: baseline; margin: 0 0 12px; font-size: 14px; }
 .account-group-title span { font-size: 12px; color: var(--text-2); font-weight: 400; }

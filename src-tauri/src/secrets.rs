@@ -97,36 +97,32 @@ pub fn get_api_key(account_id: &str) -> Result<String, String> {
     get_secrets(account_id)?
         .api_key
         .filter(|k| !k.trim().is_empty())
-        .ok_or_else(|| "未找到该账户的 API Key，请在账户设置中填写。".to_string())
+        .ok_or_else(|| "该账户未保存 API Key，无法生成调用示例".to_string())
+}
+
+/// Only presence flags leave the credentials module when building an account card.
+#[derive(Default)]
+pub(crate) struct CredentialFlags {
+    pub api_key: bool,
+    pub admin_key: bool,
+    pub access_key: bool,
+    pub console_cookie: bool,
+}
+
+pub(crate) fn credential_flags(account_id: &str) -> CredentialFlags {
+    let Ok(blob) = get_secrets(account_id) else {
+        return CredentialFlags::default();
+    };
+    CredentialFlags {
+        api_key: present(&blob.api_key),
+        admin_key: present(&blob.admin_key),
+        access_key: present(&blob.access_key_id) && present(&blob.access_key_secret),
+        console_cookie: present(&blob.console_cookie),
+    }
 }
 
 pub fn has_api_key(account_id: &str) -> bool {
-    get_secrets(account_id)
-        .map(|b| b.api_key.map(|k| !k.trim().is_empty()).unwrap_or(false))
-        .unwrap_or(false)
-}
-
-pub fn has_admin_key(account_id: &str) -> bool {
-    get_secrets(account_id)
-        .map(|b| b.admin_key.map(|k| !k.trim().is_empty()).unwrap_or(false))
-        .unwrap_or(false)
-}
-
-/// 是否已保存一对完整的云平台 AccessKey（ID 与 Secret 都在）
-pub fn has_access_key(account_id: &str) -> bool {
-    get_secrets(account_id)
-        .map(|b| {
-            let id_ok = b
-                .access_key_id
-                .map(|k| !k.trim().is_empty())
-                .unwrap_or(false);
-            let secret_ok = b
-                .access_key_secret
-                .map(|k| !k.trim().is_empty())
-                .unwrap_or(false);
-            id_ok && secret_ok
-        })
-        .unwrap_or(false)
+    credential_flags(account_id).api_key
 }
 
 /// 读取 AccessKey 对；缺任意一个都返回 None
@@ -155,13 +151,7 @@ pub fn set_access_key(account_id: &str, id: &str, secret: &str) -> Result<(), St
 }
 
 pub fn has_console_cookie(account_id: &str) -> bool {
-    get_secrets(account_id)
-        .map(|b| {
-            b.console_cookie
-                .map(|c| !c.trim().is_empty())
-                .unwrap_or(false)
-        })
-        .unwrap_or(false)
+    credential_flags(account_id).console_cookie
 }
 
 pub fn get_console_cookie(account_id: &str) -> Option<String> {

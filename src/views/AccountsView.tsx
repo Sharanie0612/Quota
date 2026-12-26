@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { AccountCard, EmptyAccounts, LowBalanceBanner } from "../components/AccountCard";
+import { Button, Notice, Seg } from "../components/ui";
+import { useReportQuery } from "../lib/useReportQuery";
 import { api } from "../lib/api";
 import { money } from "../lib/format";
-import { isSubscriptionAccount, overviewState } from "../lib/accountOverview";
-import type { AccountTrend, AccountView, HistoryPoint } from "../lib/types";
+import { accountGroups, balanceSummary, overviewState } from "../lib/accountOverview";
+import type { AccountTrend, AccountView } from "../lib/types";
 
-/** 顶部汇总卡：总余额（按币种）+ 本月消耗估算 + 余额预警数 */
 function SummaryBar({
   accounts,
   trends,
@@ -13,40 +14,7 @@ function SummaryBar({
   accounts: AccountView[];
   trends: Record<string, AccountTrend>;
 }) {
-  if (accounts.length === 0) return null;
-
-  const totals = (() => {
-    const map = new Map<string, number>();
-    for (const a of accounts) {
-      const b = a.status.balance;
-      if (b && b.total !== null && ["CNY", "USD", "EUR", "JPY"].includes(b.currency)) {
-        map.set(b.currency, (map.get(b.currency) ?? 0) + b.total);
-      }
-    }
-    return Array.from(map.entries());
-  })();
-
-  /** 本月消耗 = 本月初最近一条历史余额 − 当前余额；月初前没有记录的账户不猜 */
-  const spent = (() => {
-    const now = new Date();
-    const monthStart = Math.floor(new Date(now.getFullYear(), now.getMonth(), 1).getTime() / 1000);
-    const map = new Map<string, number>();
-    for (const a of accounts) {
-      const b = a.status.balance;
-      const pts: HistoryPoint[] = trends[a.id]?.points ?? [];
-      if (!b || !["CNY", "USD", "EUR", "JPY"].includes(b.currency) || b.total === null || pts.length < 2) continue;
-      let start: HistoryPoint | null = null;
-      for (const p of pts) {
-        if (p.t <= monthStart) start = p;
-        else break;
-      }
-      if (!start) continue;
-      const diff = start.v - b.total;
-      map.set(b.currency, (map.get(b.currency) ?? 0) + diff);
-    }
-    return Array.from(map.entries()).map(([currency, value]): [string, number] => [currency, Math.max(0, value)]);
-  })();
-
+  const { totals, decreases } = balanceSummary(accounts, trends);
   const { low: lowCount, failed, pending } = overviewState(accounts);
 
   return (
@@ -60,8 +28,8 @@ function SummaryBar({
       <div className="stat">
         <span className="stat-label">本月余额净减少</span>
         <span className="stat-value">
-          {spent.length > 0
-            ? spent.map(([c, v]) => <span key={c}>{money(v, c)}</span>)
+          {decreases.length > 0
+            ? decreases.map(([c, v]) => <span key={c}>{money(v, c)}</span>)
             : "暂无月初记录"}
         </span>
       </div>
@@ -79,37 +47,31 @@ function SummaryBar({
 export function AccountsView({
   accounts,
   loading,
-  refreshing,
+  groups,
+  refreshingId,
+  error,
+  onRetry,
   onRefreshOne,
   onAdd,
   onEdit,
 }: {
   accounts: AccountView[];
   loading: boolean;
-  refreshing: boolean;
+  groups: ReturnType<typeof accountGroups>;
+  refreshingId: string | null;
+  error: string;
+  onRetry: () => void;
   onRefreshOne: (id: string) => void;
   onAdd: () => void;
   onEdit: (account: AccountView, mode?: "manual") => void;
 }) {
-  const [trends, setTrends] = useState<Record<string, AccountTrend>>({});
-
-  // 账户列表变化（刷新/编辑后）时同步拉一次本地余额历史
-  useEffect(() => {
-    if (accounts.length === 0) {
-      setTrends({});
-      return;
-    }
-    let alive = true;
-    api
-      .getBalanceHistory()
-      .then((m) => {
-        if (alive) setTrends(m);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [accounts]);
+  const [filter, setFilter] = useState<"all" | "balances" | "subscriptions" | "attention">("all");
+  const readHistory = useCallback(() => api.getBalanceHistory(), [accounts]);
+  const history = useReportQuery("balance-history", readHistory, { enabled: !!accounts.length, activity: false });
+  const trends = history.data ?? {};
+  const issue = error && <Notice tone="error" actions={<Button onClick={onRetry}>重试读取</Button>}>
+    读取账户失败，{accounts.length ? "已保留上次结果。" : "请重试。"}{error}
+  </Notice>;
 
   if (loading) {
     return (
@@ -128,33 +90,45 @@ export function AccountsView({
     );
   }
 
-  if (accounts.length === 0) {
-    return (
-      <div className="content-inner">
-        <EmptyAccounts onAdd={onAdd} />
-      </div>
-    );
+  if (!accounts.length) {
+    return <div className="content-inner">{issue || <EmptyAccounts onAdd={onAdd}/>}</div>;
   }
+
+  const visible = [
+    { id: "balances", title: "余额账户", items: groups.balances },
+    { id: "subscriptions", title: "订阅账户", items: groups.subscriptions },
+    { id: "attention", title: "需关注", items: groups.attention },
+  ].filter(group => group.items.length && (filter === "all" ? group.id !== "attention" : group.id === filter));
 
   return (
     <div className="content-inner">
-      <SummaryBar accounts={accounts} trends={trends} />
-      <LowBalanceBanner accounts={accounts} trends={trends} />
-      {[{title:"余额账户",items:accounts.filter(a => !isSubscriptionAccount(a))},{title:"订阅账户",items:accounts.filter(isSubscriptionAccount)}].filter(group => group.items.length).map(group => <section className="account-group" key={group.title}>
-      <h3 className="account-group-title">{group.title}<span>{group.items.length} 个</span></h3>
-      <div className="accounts-grid">
-        {group.items.map((a) => (
-          <AccountCard
-            key={a.id}
-            account={a}
-            busy={refreshing}
-            trend={trends[a.id]}
-            onRefresh={() => onRefreshOne(a.id)}
-            onEdit={() => onEdit(a)}
-            onUseManual={() => onEdit(a, "manual")}
-          />
-        ))}
-      </div></section>)}
+      {issue}
+      {history.error && <Notice tone="warn" actions={<Button onClick={history.reload}>重试读取</Button>}>
+        余额历史读取失败，月初记录与趋势可能不完整。
+      </Notice>}
+      <SummaryBar accounts={accounts} trends={trends}/>
+      <div className="account-filters">
+        <Seg value={filter} onChange={setFilter} options={[
+          { value: "all", label: "全部账户 " + accounts.length },
+          { value: "balances", label: "余额账户 " + groups.balances.length },
+          { value: "subscriptions", label: "订阅账户 " + groups.subscriptions.length },
+          { value: "attention", label: "需关注 " + groups.attention.length },
+        ]}/>
+      </div>
+      {filter === "attention" && <LowBalanceBanner accounts={groups.attention} trends={trends}/>}
+      {!visible.length && <div className="empty">
+        <h3>{filter === "attention" ? "当前没有需要关注的账户" : "还没有这类账户"}</h3>
+        <Button onClick={() => setFilter("all")}>查看全部账户</Button>
+      </div>}
+      {visible.map(group => <section className="account-group" key={group.id} aria-label={group.title}>
+        {filter === "all" && <h3 className="account-group-title">{group.title}<span>{group.items.length} 个</span></h3>}
+        <div className="accounts-grid">
+          {group.items.map(account => <AccountCard key={account.id} account={account}
+            busy={refreshingId === "*" || refreshingId === account.id} refreshBlocked={refreshingId !== null}
+            trend={trends[account.id]} onRefresh={() => onRefreshOne(account.id)}
+            onEdit={() => onEdit(account)} onUseManual={() => onEdit(account, "manual")}/>)}
+        </div>
+      </section>)}
     </div>
   );
 }

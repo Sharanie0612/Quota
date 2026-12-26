@@ -32,13 +32,17 @@ def project(value):
     metric_id = None
     if kind == "session_meta":
         fields = {k: text(p[k]) for k in ("id", "session_id", "parent_thread_id") if isinstance(p.get(k), str)}
+        provider = p.get("model_provider")
+        if isinstance(provider, str) and provider.strip():
+            relays = ("azure", "openrouter", "ollama", "bedrock", "vertex", "lmstudio")
+            fields["quota_api_hint"] = "thirdParty" if provider.strip().lower() in relays else "api"
         ordinal = p.get("subagent_history_start_ordinal")
         if type(ordinal) is int and ordinal >= 0:
             fields["subagent_history_start_ordinal"] = ordinal
     elif kind == "turn_context":
         fields = {"model": text(p.get("model"))}
-    elif kind == "event_msg" and p.get("type") == "task_started":
-        fields = {"type": "task_started"}
+    elif kind == "event_msg" and p.get("type") in ("task_started", "task_complete", "turn_aborted"):
+        fields = {"type": p["type"]}
     elif kind == "response_item" and p.get("type") == "message" and p.get("role") == "assistant":
         fields = {"type": "message", "role": "assistant"}
     elif kind == "event_msg" and p.get("type") == "item_completed" and isinstance(p.get("item"), dict) and p["item"].get("type") == "AgentMessage":
@@ -46,43 +50,53 @@ def project(value):
         for key in ("started_at_ms", "completed_at_ms"):
             if type(p.get(key)) is int and p[key] > 0:
                 fields[key] = p[key]
-    elif kind == "token_usage_record" and isinstance(p.get("usage"), dict):
-        usage = p["usage"]
-        if any(type(usage.get(k)) is not int or usage[k] < 0 for k in ("output_tokens", "reasoning_output_tokens")):
-            return None
-        fields = {"response_id": text(p.get("response_id")), "usage": {k: usage[k] for k in ("output_tokens", "reasoning_output_tokens")}}
+    elif kind == "event_msg" and p.get("type") == "item_completed":
+        fields = {"type": "item_completed"}
+    elif kind == "token_usage_record":
+        usage = p.get("usage")
+        if not isinstance(usage, dict) or any(type(usage.get(k)) is not int or usage[k] < 0 for k in ("output_tokens", "reasoning_output_tokens")):
+            fields = {}
+        else:
+            fields = {"response_id": text(p.get("response_id")), "usage": {k: usage[k] for k in ("output_tokens", "reasoning_output_tokens")}}
     elif kind == "event_msg" and p.get("type") == "token_count":
         info = p.get("info")
         usage = info.get("total_token_usage") if isinstance(info, dict) else None
         if not isinstance(usage, dict):
-            return None
-        # Reject unsupported numeric fields rather than manufacturing a count.
-        if any(k in usage and (type(usage[k]) is not int or usage[k] < 0) for k in COUNTERS):
-            raise ValueError("usage")
-        if not any(k in usage for k in ("input_tokens", "output_tokens", "total_tokens")):
-            raise ValueError("usage")
-        dt = datetime.datetime.fromisoformat(value["timestamp"].replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            raise ValueError("timestamp")
-        elapsed = dt - datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
-        millis = elapsed.days * 86400000 + elapsed.seconds * 1000 + elapsed.microseconds // 1000
-        canonical = json.dumps(usage, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-        metric_id = hashlib.sha256(("codex:tokens:" + str(millis) + ":" + canonical).encode("utf-8")).hexdigest()
-        fields = {"type": "token_count", "info": {"total_token_usage": {k: usage[k] for k in COUNTERS if k in usage}}}
-        # The first event of a resumed rollout carries old cumulative usage.
-        # Transfer only numeric last-request counters, never the surrounding info.
-        last = info.get("last_token_usage")
-        if isinstance(last, dict) and all(
-            k not in last or (type(last[k]) is int and last[k] >= 0) for k in COUNTERS
-        ):
-            fields["info"]["last_token_usage"] = {k: last[k] for k in COUNTERS if k in last}
+            fields = {"type": "token_count"}
+        else:
+            # Reject unsupported numeric fields rather than manufacturing a count.
+            if any(k in usage and (type(usage[k]) is not int or usage[k] < 0) for k in COUNTERS):
+                raise ValueError("usage")
+            if not any(k in usage for k in ("input_tokens", "output_tokens", "total_tokens")):
+                raise ValueError("usage")
+            dt = datetime.datetime.fromisoformat(value["timestamp"].replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                raise ValueError("timestamp")
+            elapsed = dt - datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+            millis = elapsed.days * 86400000 + elapsed.seconds * 1000 + elapsed.microseconds // 1000
+            canonical = json.dumps(usage, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+            metric_id = hashlib.sha256(("codex:tokens:" + str(millis) + ":" + canonical).encode("utf-8")).hexdigest()
+            fields = {"type": "token_count", "info": {"total_token_usage": {k: usage[k] for k in COUNTERS if k in usage}}}
+            if isinstance(p.get("response_id"), str):
+                fields["response_id"] = text(p["response_id"])
+            # The first event of a resumed rollout carries old cumulative usage.
+            # Transfer only numeric last-request counters, never the surrounding info.
+            last = info.get("last_token_usage")
+            if isinstance(last, dict) and all(
+                k not in last or (type(last[k]) is int and last[k] >= 0) for k in COUNTERS
+            ):
+                fields["info"]["last_token_usage"] = {k: last[k] for k in COUNTERS if k in last}
     elif kind == "response_item" and p.get("type") in ("function_call", "custom_tool_call"):
         call = p.get("call_id", p.get("id"))
-        if not isinstance(call, str):
-            return None
-        metric_id = hashlib.sha256(("codex:tool:" + call).encode("utf-8")).hexdigest()
-        fields = {k: text(p.get(k)) for k in ("call_id", "id", "name") if isinstance(p.get(k), str)}
-        fields["type"] = p["type"]
+        fields = {"type": "tool_call"}
+        if isinstance(call, str):
+            metric_id = hashlib.sha256(("codex:tool:" + call).encode("utf-8")).hexdigest()
+            fields.update({k: text(p[k]) for k in ("call_id", "id", "name") if isinstance(p.get(k), str)})
+            fields["type"] = p["type"]
+    elif kind == "response_item" and isinstance(p.get("type"), str) and p["type"].endswith("_call"):
+        fields = {"type": "tool_call"}
+    elif kind == "response_item":
+        fields = {}
     else:
         return None
     timestamp = value.get("timestamp")

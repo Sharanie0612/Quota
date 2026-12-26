@@ -15,8 +15,8 @@ export function ActivityCharts({ rows, hourly, format, days, model, metric, setM
   const [hover, setHover] = useState("");
   const years = [...new Set([new Date().getFullYear(), ...rows.filter(row => parseDay(row.key)).map(row => Number(row.key.slice(0, 4)))])].sort((a, b) => b - a);
   const calendar = useMemo(() => usageCalendar(rows, days, new Date(), days === 0 ? year : undefined), [rows, days, year]);
-  const dailySeries = useMemo(() => bucketUsage(usageCalendar(rows, days), scale==="overview"?"day":scale), [rows, days, scale]);
-  const hourDates=useMemo(()=>usageCalendar(rows,days),[rows,days]);
+  const hourDates = useMemo(() => usageCalendar(rows, days), [rows, days]);
+  const dailySeries = useMemo(() => bucketUsage(hourDates, scale === "overview" ? "day" : scale), [hourDates, scale]);
   useEffect(()=>{if(!range&&scale==="day")setScale("overview");},[range,scale]);
   const isHourly=scale==="day"&&!!range&&range.from===range.to;
   const series=isHourly?Array.from({length:24},(_,hour)=>{const key=`${range.from}T${String(hour).padStart(2,"0")}`;const row=hourly.find(r=>r.key===key);return {key,tokens:row?.tokens??emptyTokens(),recorded:!!row};}):dailySeries;
@@ -24,7 +24,7 @@ export function ActivityCharts({ rows, hourly, format, days, model, metric, setM
   const heatMax = Math.max(0, ...calendar.map(day => day.tokens.total));
   const chosen = calendar.find(day => day.key === (range?.from ?? selected)) ?? last(calendar.filter(day => day.recorded)) ?? last(calendar);
   const chosenPeriod = series.find(day => day.key === (hover || (range ? period : ""))) ?? last(series);
-  const pin = (key: string) => { setPeriod(key);setHover(""); const all = usageCalendar(rows, days); if(!isHourly){const next=periodRange(key,scale==="overview"?"day":scale,all[0]?.key??key,last(all)?.key??key);if(scale==="overview")setScale("day");onRange(next);} };
+  const pin = (key: string) => { setPeriod(key);setHover(""); const all = hourDates; if(!isHourly){const next=periodRange(key,scale==="overview"?"day":scale,all[0]?.key??key,last(all)?.key??key);if(scale==="overview")setScale("day");onRange(next);} };
   const pointAt = (clientX: number, element: SVGSVGElement) => { const rect=element.getBoundingClientRect(); const px=(clientX-rect.left)/rect.width*730; return series[Math.max(0,Math.min(series.length-1,Math.round((px-left)/(right-left)*(series.length-1))))]?.key ?? ""; };
   const max = Math.max(1, ...series.map(day => metricValue(day.tokens,metric)));
   const left = 56, right = 704, top = 18, bottom = 180;

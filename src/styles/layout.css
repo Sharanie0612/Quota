@@ -1,6 +1,21 @@
 .sidebar-nav { display: flex; flex-direction: column; gap: 3px; }
 .sidebar-nav .nav-item.active, .sidebar-nav .nav-item.active:hover { background: transparent; }
-.nav-subitem { padding-left: 24px; font-size: 12.5px; }
+.nav-divider { height: 1px; background: var(--border); margin: 10px 14px; }
+.nav-chevron {
+  width: 7px;
+  height: 7px;
+  margin: 0 5px 0 auto;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.nav-item[aria-expanded="true"] > .nav-chevron { transform: rotate(45deg); }
+.sidebar-collapsed .nav-item > .nav-chevron { display: none; }
+.app:not(.sidebar-collapsed) .nav-subitem { padding-left: 32px; font-size: 13px; }
+#workspace-tools:not([hidden]) { display: grid; gap: 3px; }
+@media (forced-colors: active) {
+  .sidebar-nav .nav-item.active { outline: 2px solid Highlight; outline-offset: -2px; }
+}
 .app[data-window-shape="square"] { border-radius: 0; }
 .sidebar-collapsed .brand-text, .sidebar-collapsed .sidebar-foot, .sidebar-collapsed .nav-item .count { display: none; }
 .sidebar-collapsed .nav-item { font-size: 0; justify-content: center; gap: 0; padding: 13px; }

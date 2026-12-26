@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-Quota brings AI account balances, subscription limits, spending, token usage, and model benchmarks into one desktop window.
+Quota brings account balances, subscription allowances, costs, and token activity into one desktop window. Open More Tools for AI Models and Output Speed.
 
 Local-first · Windows and macOS · Light and dark themes · Tauri 2, Rust, and React
 
@@ -25,10 +25,14 @@ The macOS package uses an ad hoc signature and has no Apple Developer ID signatu
 
 Before upgrading, you can export your data from **Settings (设置) → Sync and Backup (同步与备份) → Backup and Migration (备份与迁移)**. The notes for each release list the platforms and scenarios verified for that release. The source package version is recorded in [package.json](package.json).
 
+If Microsoft Defender quarantines Quota, keep the file in quarantine and check [the detection details](docs/security.md#defender).
+
 ## Quick start
 
+In the 1.0.4600 preview, the three main pages are Account Overview, Usage and Costs, and Token Activity. Expand **More Tools (更多工具)** for AI Models and Output Speed. Existing accounts, history, and preferences keep their current storage formats.
+
 1. **Add an account.** In Account Overview (账户总览), choose a provider, enter an API key or connect through the provider’s sign-in flow, and save. The account name is optional. Other options are under Advanced Settings (高级设置).
-2. **Record an expense.** In My Usage (我的使用), choose a month and select Record Expense (记录支出). Enter the provider, amount paid, and expense dates. The overview shows spending in CNY and the effective cost per million tokens. You can export the details as CSV.
+2. **Record an expense.** In Usage and Costs (用量与费用), choose a month and select Record Expense (记录支出). Enter the provider, amount paid, and expense dates. The overview shows spending in CNY and the effective cost per million tokens. You can export the details as CSV.
 3. **Enable the desktop widget.** Turn on the usage widget in Settings. Hover over its handle at the screen edge to see active model tasks. To sync across devices, select the same cloud drive or NAS folder on each device and connect your accounts locally on each one.
 
 Top-up links open the provider’s website. Quota calculates statistics from the records available to it. Use the provider’s bill or subscription dashboard to confirm charges and remaining allowances.
@@ -38,15 +42,19 @@ Top-up links open the provider’s website. Quota calculates statistics from the
 | Page | What you can do |
 | --- | --- |
 | **Account Overview** | Check balances, remaining subscription allowances, query status, and low-balance alerts. Track cumulative top-ups and spending separately. |
-| **My Usage** | Review CNY spending, token usage, and effective unit costs. Record and edit expenses, filter by month or provider, and export details. |
-| **AI Models** | Compare the 30 most recently released models by Intelligence Index and Cost per Task. Search models, select by provider, and switch evaluation configurations. |
-| **Token Activity** | Filter trends and usage shares by tool, model, or environment. Inspect the launcher, API access method, and model provider. |
-| **Output Speed** | See one speed measurement per completed call. Filter by time, model, and device. The widget shows running tasks. |
+| **Usage and Costs** | Review CNY spending, token usage, and effective unit costs. Record and edit expenses, filter by month or provider, and export details. |
+| **Token Activity** | Filter trends and usage shares by model provider, agent, device, model, and Multica. |
+| **More Tools → AI Models** | Compare the 30 most recently released models by Intelligence Index and Cost per Task. Search models, select by provider, and switch evaluation configurations. |
+| **More Tools → Output Speed** | See one speed measurement per completed call. Filter by time, model, and device. The widget shows running tasks. |
 | **Settings** | Configure themes, visual effects, collection frequency, notifications, the widget, backups, and cross-device sync. |
 
-### My Usage
+### Account Overview
 
-My Usage opens on the current month. Three views share the same date and provider filters.
+Filter the list by balance accounts, subscriptions, or **Needs attention (需关注)**. An account with several issues appears once. If a refresh fails, you can retry while the last successful result stays visible. When adding an account, switching providers clears any key or login entered for the previous provider.
+
+### Usage and Costs
+
+The Usage and Costs page opens on the current month. Three views share the same date and provider filters.
 
 - **Overview** shows total spending in CNY, tokens, and effective unit cost, followed by trends and spending by provider. Expand the usage breakdown to see models, providers, and devices.
 - **Expense history** brings expenses in different currencies into one CNY table. Search, filter, edit, or export entries. The account spending changes panel lets you reconcile changes in cumulative spending and top-ups.
@@ -54,9 +62,24 @@ My Usage opens on the current month. Three views share the same date and provide
 
 USD expenses use the **arithmetic mean of published daily USD/CNY reference rates** for the expense month, derived from European Central Bank data. The current month updates as rates become available. Expenses spanning several months are split and converted month by month. The original amounts are retained. If a required rate is missing, the total stays pending. Open the CNY monthly exchange-rate control to see the dates and rates used.
 
-Custom dates take effect when you apply them. Quota allocates expenses by calendar day, excludes top-ups from spending, and leaves unknown amounts or increments after a counter reset blank. My Usage excludes Trae. [Activity and cost calculations](docs/activity-stats.md)
+Custom dates take effect when you apply them. Quota allocates expenses by calendar day, excludes top-ups from spending, and leaves unknown amounts or increments after a counter reset blank. The Usage and Costs page excludes Trae. [Activity and cost calculations](docs/activity-stats.md)
 
-### AI Models
+When deleting an expense, confirm the original billing period even if you have edited the dates.
+
+### Token Activity
+
+- Select a day or interval in the trend chart to recalculate the summary and model shares for those dates. The chart keeps the full range visible.
+- Combine the provider, agent, and device filters, then search for a model. The Multica filter shows only usage orchestrated by Multica. Manage configured logs in **Settings → Collection Sources (采集来源)**.
+- The model ranking shows token counts and shares of the filtered total. Expand the top five to see every model or select a row to filter by it. The input cache chart shows the cache breakdown.
+- Official API usage groups by provider using exact published model IDs and recorded access information. Hosted, proxied, and custom models group under the agent that recorded the usage, with their model names preserved.
+- SSH devices show their names, connection aliases, and usage. Aliases for the same device are deduplicated by device identity. New devices start unselected. Deselecting a device preserves its history so its usage can be included again later.
+- SSH collection uses existing connection settings to read metrics on the remote machine, without installing Quota there or setting up a shared directory. SSH sources and Quota sync clients are shown separately, along with connection failures and collection progress.
+
+Collectors can read sources such as Codex, Claude Code, Gemini CLI, Kimi Code, ZCode, and DeepSeek Harness. Cursor requires a CSV with complete token details. Qoder requires usage fields in its logs. For WorkBuddy, select a compatible usage file. You choose which newly discovered SSH or WSL environments to include. The source guide lists formats and the scope of testing for each one. [Collection sources and environments](docs/activity-workspace.md)
+
+Cached and reasoning tokens are already included in input and output totals. Token Activity retains the original Trae records. The Usage and Costs page excludes them. [Counting and sync rules](docs/activity-stats.md) · [1.0.2500 release notes](docs/release-1.0.2500.md)
+
+### More Tools → AI Models
 
 - The chart plots the Artificial Analysis (AA) Intelligence Index against the weighted cost per task in USD for the same evaluation configuration. Cost uses a logarithmic axis. Select a point to inspect the model and configuration.
 - The default selection contains the 30 newest models with known release dates. Search by model or provider, add or remove models, or switch evaluation configurations. Models without a comparable cost remain in the list. Your selection is saved locally.
@@ -64,25 +87,13 @@ Custom dates take effect when you apply them. Quota allocates expenses by calend
 
 Cost per task measures the cost of running AA’s evaluation. Official per-token prices have their own provider sources and verification dates. [Benchmarks and cost methodology](docs/model-benchmarks.md)
 
-### Output Speed
+### More Tools → Output Speed
 
 The default view covers the past seven days. Each point plots one call’s completion time and measured output speed. Calls are shown individually, including when multiple calls fall within the same time interval. Filter by model or device. At short time ranges, the axis shows seconds. Hover, click, or use the arrow keys to see completion times down to the millisecond. Expand Records to see more responses. The mean is weighted by output duration.
 
 The screen-edge widget shows running tasks, model names, start times, elapsed time, and today’s and all-time token totals.
 
-**Speed updates when a response has complete usage data.** The local Codex collector can observe text events, but those events do not supply reliable per-token counts. A valid sample requires at least 64 non-reasoning output tokens and 0.5 seconds of output. [Measurement details](docs/output-speed.md)
-
-### Token Activity
-
-- Filter directly by tool, environment, and original model ID. Additional filters include the launcher (such as Multica), access method, and model provider. Filters apply to the current report. Configure collection in **Settings → Collection Sources (采集来源)**.
-- Donut charts show the shares by source, model, and input caching. Hover to see a percentage or select a segment to filter the view.
-- Trae distinguishes models provided by Trae from models connected through an API. Each channel can be filtered by model. Older records with insufficient evidence retain their unknown attribution.
-- SSH devices show their names, connection aliases, and usage. Aliases for the same device are deduplicated by device identity. New devices start unselected. Deselecting a device preserves its history so its usage can be included again later.
-- SSH collection uses existing connection settings to read metrics on the remote machine, without installing Quota there or setting up a shared directory. SSH sources and Quota sync clients are shown separately, along with connection failures and collection progress.
-
-Collectors can read sources such as Codex, Claude Code, Gemini CLI, Kimi Code, ZCode, and DeepSeek Harness. Cursor requires a CSV with complete token details. Qoder requires usage fields in its logs. For WorkBuddy, select a compatible usage file. You choose which newly discovered SSH or WSL environments to include. The source guide lists formats and the scope of testing for each one. [Collection sources and environments](docs/activity-workspace.md)
-
-Cached and reasoning tokens are already included in input and output totals. Token Activity keeps Trae’s original records, while My Usage excludes them. [Counting and sync rules](docs/activity-stats.md) · [1.0.2500 release notes](docs/release-1.0.2500.md)
+**Speed updates when a response has complete usage data.** The page reports the number of output records and how many responses have a verifiable rate. Duplicate responses count once. Conflicting timings still contribute to usage totals. The local Codex collector can observe text events, but those events do not supply reliable per-token counts. A valid sample requires at least 64 non-reasoning output tokens and 0.5 seconds of output. [Measurement details](docs/output-speed.md)
 
 ### Appearance and desktop behavior
 
@@ -116,7 +127,13 @@ Provider prices use the official standard rate and retain the source, conditions
 
 ## Screenshots
 
-These screenshots show version 1.0.3501. The materials and sidebar were captured in the WebView of an isolated installation. The spending and chart examples come from a preview of the same build. All examples use synthetic data and contain no desktop background overlay.
+The 1.0.4600 preview uses synthetic accounts and usage data. The stable download links above follow the latest published release.
+
+![Balance and subscription filters](assets/readme/accounts-4600.png)
+
+![Output Speed under More Tools](assets/readme/tools-4600.png)
+
+The remaining screenshots show version 1.0.3501. The materials and sidebar were captured in the WebView of an isolated installation. The spending and chart examples come from a preview of the same build. All examples use synthetic data and contain no desktop background overlay.
 
 ![Liquid Glass and navigation](assets/readme/liquid-light-3501.png)
 

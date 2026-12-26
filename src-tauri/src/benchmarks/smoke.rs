@@ -193,7 +193,12 @@ pub fn smoke_if_requested(app: AppHandle) {
       window.__quotaBenchmarkSmoke = true;
       let step = 0, attempts = 0;
       const report = {};
-      const go = name => document.querySelector('nav button[aria-label="' + name + '"]')?.click();
+      const go = name => {
+        const find = () => document.querySelector('nav button[aria-label="' + name + '"]');
+        if (find()) return find().click();
+        document.querySelector('nav button[aria-label="更多工具"][aria-expanded="false"]')?.click();
+        requestAnimationFrame(() => find()?.click());
+      };
       const button = name => [...document.querySelectorAll('button')].find(element => element.textContent.trim() === name);
       const send = () => window.dispatchEvent(new CustomEvent('quota-benchmark-smoke-report', {detail:report}));
       const timer = setInterval(() => {

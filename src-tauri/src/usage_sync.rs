@@ -151,7 +151,7 @@ pub fn queue(app: tauri::AppHandle) {
 pub(crate) fn errors(dir: &Path) -> Vec<String> {
     if activity::options(dir).sync_dir.is_empty() { return Vec::new(); }
     match read::<Option<String>>(&dir.join("usage-sync-status.json")) {
-        Ok(Some(error)) => vec![format!("我的使用：{error}")],
+        Ok(Some(error)) => vec![format!("用量与费用：{error}")],
         Ok(None) => Vec::new(),
         Err(_) if !dir.join("usage-sync-status.json").exists() => Vec::new(),
         Err(error) => vec![error],

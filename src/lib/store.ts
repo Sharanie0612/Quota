@@ -1,8 +1,8 @@
-/** 极简 toast + 账户数据 hook */
+/** 轻提示和设置写入 */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errText, events } from "./api";
-import type { AccountView, Settings } from "./types";
+import { api, errText } from "./api";
+import type { Settings } from "./types";
 import { motion } from './motion';
 
 /* ---------------------------------------------------------------- toast */
@@ -53,66 +53,6 @@ export function useToasts(): ToastItem[] {
     };
   }, []);
   return list;
-}
-
-/* ---------------------------------------------------------------- 账户数据 */
-
-export function useAccounts() {
-  const [accounts, setAccounts] = useState<AccountView[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-
-  const reload = useCallback(async () => {
-    try {
-      setAccounts(await api.listAccounts());
-    } catch (e) {
-      toast(`读取账户失败：${errText(e)}`, "error");
-    }
-  }, []);
-
-  useEffect(() => {
-    let disposed = false;
-    (async () => {
-      await reload();
-      if (!disposed) setLoading(false);
-    })();
-    const un = events.onAccountsUpdated(() => {
-      void reload();
-    });
-    return () => {
-      disposed = true;
-      void un.then((f) => f());
-    };
-  }, [reload]);
-
-  const refreshAll = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      setAccounts(await api.refreshAll());
-      return true;
-    } catch (e) {
-      toast(`刷新失败：${errText(e)}`, "error");
-      return false;
-    } finally {
-      setRefreshing(false);
-    }
-  }, []);
-
-  const refreshOne = useCallback(async (id: string) => {
-    setRefreshing(true);
-    try {
-      const view = await api.refreshAccount(id);
-      setAccounts((prev) => prev.map((a) => (a.id === view.id ? view : a)));
-      return view;
-    } catch (e) {
-      toast(`刷新失败：${errText(e)}`, "error");
-      return null;
-    } finally {
-      setRefreshing(false);
-    }
-  }, []);
-
-  return { accounts, setAccounts, loading, refreshing, reload, refreshAll, refreshOne };
 }
 
 /* ---------------------------------------------------------------- 设置 */

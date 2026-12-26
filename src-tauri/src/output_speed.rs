@@ -15,6 +15,12 @@ pub struct Sample {
     pub method: String,
 }
 impl Sample {
+    /// Old sync packets may carry a partial sample. Keep their Token ledger
+    /// entries readable, but only report a rate when the full output reconciles.
+    pub fn measures(&self, event: &Metric) -> bool {
+        self.valid(event)
+            && event.tokens.output.checked_sub(event.tokens.reasoning) == Some(self.output_tokens)
+    }
     pub fn valid(&self, event: &Metric) -> bool {
         event.kind == "tokens" && event.source == "codex"
             && self.method == "codex-stream-v1"
@@ -50,13 +56,21 @@ impl TimingCursor {
         let payload = &value["payload"];
         let outer = value["type"].as_str().unwrap_or("");
         let inner = payload["type"].as_str().unwrap_or("");
+        if matches!(outer, "session_meta" | "turn_context")
+            || (outer == "event_msg" && matches!(inner, "task_complete" | "turn_aborted")) {
+            self.reset_response();
+            self.pending = None;
+        }
+        if outer == "response_item" || (outer == "event_msg" && inner == "item_completed") {
+            self.pending = None;
+        }
         if outer == "event_msg" && inner == "task_started" {
             self.reset_response(); self.pending = None;
             self.active_since = Some(timestamp);
         }
         if outer == "event_msg" && matches!(inner, "task_complete" | "turn_aborted") { self.active_since = None; }
         if outer == "response_item" {
-            if matches!(inner, "function_call" | "custom_tool_call") { self.tool_call = true; }
+            if inner.ends_with("_call") { self.tool_call = true; }
             if inner == "message" && payload["role"] == "assistant" { self.messages = self.messages.saturating_add(1); }
         }
         if outer == "event_msg" && inner == "item_completed" && payload["item"]["type"] == "AgentMessage" {
@@ -91,8 +105,8 @@ impl TimingCursor {
             self.reset_response();
         }
     }
-    pub fn take(&mut self, output: u64, reasoning: u64) -> Option<Sample> {
-        self.pending.take().filter(|(o,r,_)| *o == output && *r == reasoning).map(|(_,_,sample)| sample)
+    pub(super) fn take_usage(&mut self) -> Option<(u64, u64, Sample)> {
+        self.pending.take()
     }
 }
 

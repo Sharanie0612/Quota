@@ -192,7 +192,7 @@
         { label: "OpenAI 帮助中心", url: "https://help.openai.com/" },
       ],
       balanceAlternatives: ["自定义余额接口", "手动余额"],
-      balanceModes: NOAPI_MODES,
+      balanceModes: [mode("codex", "自动同步", "连接本机 Codex"), mode("manual", "手动记录", "手动记录额度")],
     },
   ];
 
@@ -667,9 +667,6 @@
     a3: { points: downTrend(300, 260.2), dailyBurn: 1.4, daysLeft: 186 },
   };
 
-  for (const p of PROVIDERS) {
-    if (p.id === "custom") p.balanceModes = [mode("codex", "自动同步", "连接本机登录"), mode("manual", "手动记录", "")];
-  }
   ACCOUNTS.push({ ...ACCOUNTS[0], id: "demo-chatgpt", provider: "custom", providerName: "ChatGPT 订阅", label: "ChatGPT Plus", providerVendor: "ChatGPT", needsApiKey: false, hasKey: false, balanceMode: "codex", low: false,
     actionLinks: [{label:"管理订阅",url:"https://chatgpt.com/#/settings/subscription"}],
     effectiveRechargeUrl: "https://chatgpt.com/#/settings/subscription", billingUrl: "https://chatgpt.com", status: { balance: null, subscription: { plan: "plus", windows: [{label:"5 小时额度",remaining:65,resetAt:Math.floor(Date.now()/1000)+7200},{label:"每周额度",remaining:82,resetAt:Math.floor(Date.now()/1000)+172800}] }, models: [], lastChecked: new Date().toISOString(), balanceError: null, modelsError: null }
@@ -678,9 +675,7 @@
   let syncCandidates = new URLSearchParams(location.search).get('accountCase') === 'sync-duplicates'
     ? [{id:'duplicate-pending',provider:'deepseek',label:'另一台设备的 DeepSeek',createdAt:'2026-10-01T00:00:00Z',pending:true}] : [];
   let syncStatus = {lastSynced:null,error:new URLSearchParams(location.search).get('syncCase') === 'error' ? '账户同步格式无效，未覆盖本机数据' : null};
-  const emitAccountsUpdated = () => {
-    for (const [id, handler] of Object.entries(eventHandlers)) if (handler.event === 'accounts-updated') callbacks[handler.handler]?.cb({event:handler.event,id:Number(id),payload:null});
-  };
+  const emitAccountsUpdated = () => emit("accounts-updated", null);
   window.demoCompleteAccountSync = () => { syncStatus = {lastSynced:new Date().toISOString(),error:null}; emitAccountsUpdated(); };
   if (["balance-error", "retry-error", "save-error"].includes(accountCase)) {
     for (const a of ACCOUNTS.filter(a => ["a1", "a5", "demo-chatgpt"].includes(a.id))) {
@@ -952,7 +947,7 @@
           const p=PROVIDERS.find(p=>p.id===args.input.provider);
           const existing=ACCOUNTS.find(a=>a.id===args.input.id);
           const fields=Object.fromEntries(Object.entries(args.input).filter(([k])=>!["apiKey","consoleCookie","adminKey","accessKeyId","accessKeySecret","connectionId"].includes(k)));
-          const v={...(existing||ACCOUNTS[0]),...fields,id:args.input.id||"demo-added",providerName:p.name,providerRegion:p.region,providerVendor:p.vendor,needsApiKey:p.needsApiKey,status:structuredClone(existing?.status||{balance:null,subscription:null,models:[],balanceError:null,modelsError:null})};
+          const v={...(existing||ACCOUNTS[0]),...fields,id:args.input.id||"demo-added-"+seq++,providerName:p.name,providerRegion:p.region,providerVendor:p.vendor,needsApiKey:p.needsApiKey,status:structuredClone(existing?.status||{balance:null,subscription:null,models:[],balanceError:null,modelsError:null})};
           if(v.balanceMode==="manual") {
             v.status.subscription=null;v.status.balanceError=null;
             v.status.balance=v.manualBalance==null?null:{total:v.manualBalance,currency:v.manualCurrency||"CNY",source:"manual",amounts:[],usable:v.manualBalance>0,note:"手动记录"};
@@ -960,7 +955,15 @@
           }
           v.status.lastChecked=new Date().toISOString();
           if(existing) ACCOUNTS.splice(ACCOUNTS.indexOf(existing),1,v); else ACCOUNTS.push(v);
+          emitAccountsUpdated();
           return structuredClone(v);
+        }
+        case "delete_account": {
+          const index = ACCOUNTS.findIndex(account => account.id === args.id);
+          if (index < 0) throw new Error("账户不存在");
+          ACCOUNTS.splice(index, 1);
+          emitAccountsUpdated();
+          return null;
         }
         case "list_providers":
           return PROVIDERS;
@@ -968,10 +971,12 @@
           return structuredClone(ACCOUNTS);
         case "refresh_all":
           if (modelsCase === "refresh-error") throw new Error("演示：账户刷新失败，保留原有数据。");
+          emitAccountsUpdated();
           return ACCOUNTS;
         case "refresh_account": {
           if (accountCase === "retry-error") throw new Error("演示：重试失败，保留上次余额。");
           const a=ACCOUNTS.find(a=>a.id===args.id)||ACCOUNTS[0]; a.status.balanceError=null;
+          emitAccountsUpdated();
           return structuredClone(a);
         }
         case "get_settings": return {...SETTINGS};

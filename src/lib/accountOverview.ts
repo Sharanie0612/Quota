@@ -1,4 +1,4 @@
-import type { AccountView, Balance, BalanceAmount } from "./types";
+import type { AccountTrend, AccountView, Balance, BalanceAmount } from "./types";
 
 export const isSubscriptionAccount = (account: Pick<AccountView, "provider" | "balanceMode">) =>
   account.provider === "mimo-plan" || account.provider === "custom" || account.balanceMode === "codex";
@@ -17,11 +17,56 @@ export function balanceBreakdown(balance: Balance | null, record?: { manualRecha
   return { fields, spend, extra: amounts.filter((item) => !primary.has(item)) };
 }
 
+export function accountFlags(account: AccountView) {
+  const { balance, subscription, balanceError, lastChecked } = account.status;
+  const automatic = account.balanceMode !== "manual";
+  const low = account.low || balance?.usable === false;
+  const failed = automatic && !!balanceError;
+  const pending = !subscription && !balanceError && (
+    !balance || balance.source === "manual" && automatic && !lastChecked
+  );
+  return { low, failed, pending, attention: low || failed || pending };
+}
+
 export function overviewState(accounts: AccountView[]) {
-  const low = accounts.filter((account) => account.low || account.status.balance?.usable === false).length;
-  const failed = accounts.filter((account) => account.balanceMode !== "manual" && !!account.status.balanceError).length;
-  const pending = accounts.filter((account) => !account.status.subscription && !account.status.balanceError && (
-    !account.status.balance || account.status.balance.source === "manual" && account.balanceMode !== "manual" && !account.status.lastChecked
-  )).length;
+  let low = 0, failed = 0, pending = 0;
+  for (const account of accounts) {
+    const flags = accountFlags(account);
+    if (flags.low) low++;
+    if (flags.failed) failed++;
+    if (flags.pending) pending++;
+  }
   return { low, failed, pending };
+}
+
+export function accountGroups(accounts: AccountView[]) {
+  const balances: AccountView[] = [], subscriptions: AccountView[] = [], attention: AccountView[] = [];
+  for (const account of accounts) {
+    (isSubscriptionAccount(account) ? subscriptions : balances).push(account);
+    if (accountFlags(account).attention) attention.push(account);
+  }
+  return { balances, subscriptions, attention };
+}
+
+// A balance drop is a net movement, not a charge. Never mix currencies or estimate
+// an opening balance for an account that has no reading at the start of the month.
+export function balanceSummary(accounts: AccountView[], trends: Record<string, AccountTrend>, now = new Date()) {
+  const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime() / 1000;
+  const totals = new Map<string, number>(), drops = new Map<string, number>();
+  for (const account of accounts) {
+    const balance = account.status.balance;
+    if (!balance || balance.total === null || !["CNY", "USD", "EUR", "JPY"].includes(balance.currency)) continue;
+    const { currency, total } = balance;
+    totals.set(currency, (totals.get(currency) ?? 0) + total);
+    const points = trends[account.id]?.points;
+    if (!points || points.length < 2) continue;
+    let opening: number | undefined;
+    for (const point of points) {
+      if (point.t > start) break;
+      opening = point.v;
+    }
+    if (opening !== undefined) drops.set(currency, (drops.get(currency) ?? 0) + (opening - total));
+  }
+  const decreases = Array.from(drops, ([unit, value]): [string, number] => [unit, Math.max(0, value)]);
+  return { totals: [...totals], decreases };
 }

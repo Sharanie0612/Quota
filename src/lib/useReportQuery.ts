@@ -5,12 +5,13 @@ interface QueryOptions {
   enabled?: boolean;
   pollMs?: number;
   accounts?: boolean;
+  activity?: boolean;
   onWindowFocus?: boolean;
 }
 
 /** Read a snapshot for the visible query. Collection and writes stay explicit user/backend actions. */
 export function useReportQuery<T>(key: string, read: () => Promise<T>, options: QueryOptions = {}) {
-  const { enabled = true, pollMs, accounts = false, onWindowFocus = false } = options;
+  const { enabled = true, pollMs, accounts = false, activity = true, onWindowFocus = false } = options;
   const [snapshot, setSnapshot] = useState<{ key: string; value: T } | null>(null);
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
   const tail = useRef<Promise<void> | null>(null);
@@ -58,7 +59,7 @@ export function useReportQuery<T>(key: string, read: () => Promise<T>, options: 
       }
     }
     trigger.current = request;
-    const subscriptions = [events.onActivityUpdated(request)];
+    const subscriptions = activity ? [events.onActivityUpdated(request)] : [];
     if (accounts) subscriptions.push(events.onAccountsUpdated(request));
     // Register first so an update cannot fall between the initial read and subscription.
     void Promise.allSettled(subscriptions).then(request);
@@ -72,7 +73,7 @@ export function useReportQuery<T>(key: string, read: () => Promise<T>, options: 
       if (onWindowFocus) window.removeEventListener("focus", request);
       for (const subscription of subscriptions) void subscription.then(stop => stop()).catch(() => undefined);
     };
-  }, [key, read, enabled, pollMs, accounts, onWindowFocus]);
+  }, [key, read, enabled, pollMs, accounts, activity, onWindowFocus]);
 
   const data = enabled && snapshot?.key === key ? snapshot.value : null;
   const error = enabled && failure?.key === key ? failure.message : "";

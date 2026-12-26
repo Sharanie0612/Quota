@@ -1,3 +1,4 @@
+const { openPage } = require('./lib/navigation.cjs');
 // Exercise the production frontend with the preview bridge and controllable IPC delays.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -41,17 +42,55 @@ async function main() {
       const html = (await response.text()).replace('</head>', '<script>(' + instrumentBridge.toString() + ')()</script></head>');
       await route.fulfill({ response, body: html });
     });
-    const go = name => page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name, exact: true }).click();
+    const go = name => openPage(page, name);
     const section = name => page.getByRole('navigation', { name: '设置分类' }).getByRole('button', { name, exact: true });
     const button = name => page.getByRole('button', { name, exact: true });
-    const emit = (count = 1) => page.evaluate(count => Promise.all(Array.from({ length: count }, () =>
-      window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'activity-updated' }))), count);
+    const emit = (count = 1, event = 'activity-updated') => page.evaluate(([count, event]) => Promise.all(Array.from({ length: count }, () =>
+      window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event }))), [count, event]);
     const count = cmd => page.evaluate(cmd => window.probe.stats[cmd]?.count ?? 0, cmd);
     const hold = cmd => page.evaluate(cmd => window.probe.hold(cmd), cmd);
     const release = cmd => page.evaluate(cmd => { window.probe.gates[cmd].resolve(); delete window.probe.gates[cmd]; }, cmd);
     const idle = cmd => page.waitForFunction(cmd => window.probe.stats[cmd]?.active === 0, cmd);
 
     await page.goto(new URL('?activityCase=workspace', base).href);
+    const firstAccount = page.locator('.account-balance').first();
+    await firstAccount.waitFor();
+    await idle('list_accounts');
+    assert.equal(await count('list_providers'), 0, 'only the account editor needs providers');
+    const readCount = await count('list_accounts');
+    await hold('list_accounts');
+    await emit(1, 'accounts-updated');
+    await page.waitForFunction(() => window.probe.stats.list_accounts.active === 1);
+    await emit(8, 'accounts-updated');
+    await release('list_accounts');
+    await page.waitForFunction(n => window.probe.stats.list_accounts.count >= n && window.probe.stats.list_accounts.active === 0, readCount + 2);
+    assert.equal(await count('list_accounts'), readCount + 2);
+    assert.equal(await page.evaluate(() => window.probe.stats.list_accounts.peak), 1);
+    await page.evaluate(() => { window.probe.failures.list_accounts = true; });
+    await emit(1, 'accounts-updated');
+    await button('重试读取').waitFor();
+    assert.ok(await firstAccount.isVisible(), 'retain the last successful account snapshot');
+    await button('重试读取').click();
+    await button('重试读取').waitFor({state:'detached'});
+    checks.push('账户更新并发合并，读取失败保留快照，可重试恢复');
+
+    await button('添加账户').click();
+    const editor = page.getByRole('dialog');
+    const provider = editor.locator('select').first();
+    await provider.selectOption('custom');
+    await hold('connect_chatgpt');
+    await button('连接本机登录').click();
+    await page.waitForFunction(() => window.probe.stats.connect_chatgpt?.active === 1);
+    await provider.selectOption('moonshot');
+    await release('connect_chatgpt');
+    await idle('discard_connection');
+    assert.equal(await count('discard_connection'), 1);
+    assert.equal(await count('save_account'), 0);
+    assert.equal(await provider.inputValue(), 'moonshot');
+    await editor.getByRole('button', { name: '取消', exact: true }).click();
+    await editor.waitFor({state:'detached'});
+    checks.push('账户编辑按需加载平台，切换平台后释放迟到的登录结果');
+
     await go('设置');
     await page.locator('.appearance-settings').waitFor();
     for (const cmd of ['get_activity_workspace', 'get_sync_overview', 'get_account_sync_status', 'get_activity_readers']) assert.equal(await count(cmd), 0, cmd);
@@ -95,7 +134,7 @@ async function main() {
 
     await go('Token 活动');
     const total = page.locator('.activity-summary-primary b');
-    await page.waitForFunction(() => document.querySelector('.activity-summary-primary b')?.getAttribute('title') === '76,000');
+    await page.waitForFunction(() => document.querySelector('.activity-summary-primary b')?.getAttribute('title') === '89,000');
     const initial = await count('get_activity');
     await hold('get_activity');
     await emit();
@@ -104,21 +143,22 @@ async function main() {
     assert.equal(await count('get_activity'), initial + 1);
     await release('get_activity');
     await page.waitForFunction(n => window.probe.stats.get_activity.count === n && window.probe.stats.get_activity.active === 0, initial + 2);
+    const beforeScope = await count('get_activity');
     await hold('get_activity');
     await emit();
-    const software = page.getByLabel('统计软件', { exact: true });
-    await software.selectOption('codex');
-    await software.selectOption('claude');
+    const vendor = page.getByLabel('统计模型厂商',{exact:true});
+    await vendor.selectOption('official/custom');
+    await vendor.selectOption('official/anthropic');
     await emit();
-    assert.equal(await count('get_activity'), initial + 3);
+    assert.equal(await count('get_activity'), beforeScope + 1);
     await release('get_activity');
-    await page.waitForFunction(() => document.querySelector('.activity-summary-primary b')?.getAttribute('title') === '1,000');
-    assert.equal(await count('get_activity'), initial + 4);
+    await page.waitForFunction(() => document.querySelector('.activity-summary-primary b')?.getAttribute('title') === '9,000');
+    assert.equal(await count('get_activity'), beforeScope + 2);
     assert.equal(await page.evaluate(() => window.probe.stats.get_activity.peak), 1);
     await page.evaluate(() => { window.probe.failures.get_activity = true; });
     await emit();
     await page.getByText('统计读取未完成', { exact: true }).waitFor();
-    assert.equal(await total.getAttribute('title'), '1,000');
+    assert.equal(await total.getAttribute('title'), '9,000');
     await button('重试读取').click();
     await page.getByText('统计读取未完成', { exact: true }).waitFor({ state: 'detached' });
     const beforeHide = await count('get_activity');

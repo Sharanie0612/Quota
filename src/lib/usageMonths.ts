@@ -22,17 +22,24 @@ export function monthLabel(month: string) {
   return `${year} 年 ${index} 月`;
 }
 
+export type UsageRange = { mode: string; from: string; to: string };
+
+export function usagePreset(mode: string, now = new Date()): UsageRange {
+  if (mode === "all") return { mode, from: "1900-01-01", to: "9999-12-31" };
+  if (!["week", "quarter", "year"].includes(mode)) return { ...monthRange(monthKey(now))!, mode: "month" };
+  const first = new Date(now);
+  if (mode === "year") first.setMonth(0, 1);
+  else first.setDate(first.getDate() - (mode === "week" ? 6 : 89));
+  const day = (date: Date) => `${monthKey(date)}-${String(date.getDate()).padStart(2, "0")}`;
+  return { mode, from: day(first), to: day(now) };
+}
+
 /** Restore only applied, valid filters; malformed preferences fall back to this month. */
 export function restoreUsageRange(raw: string | null, now = new Date()) {
-  const fallback = { ...monthRange(monthKey(now))!, mode: 'month' };
+  const fallback = usagePreset("month", now);
   try {
     const saved = JSON.parse(raw ?? 'null');
-    if (['week','quarter','year'].includes(saved?.mode)) {
-      const first=new Date(now);if(saved.mode==='year')first.setMonth(0,1);else first.setDate(first.getDate()-(saved.mode==='week'?6:89));
-      const day=(date:Date)=>`${monthKey(date)}-${String(date.getDate()).padStart(2,'0')}`;
-      return {from:day(first),to:day(now),mode:saved.mode as string};
-    }
-    if (saved?.mode === 'all') return { from: '1900-01-01', to: '9999-12-31', mode: 'all' };
+    if (["week", "quarter", "year", "all"].includes(saved?.mode)) return usagePreset(saved.mode, now);
     const validDay = (value: unknown): value is string => {
       if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
       const month = monthRange(value.slice(0, 7));

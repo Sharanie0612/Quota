@@ -1,6 +1,6 @@
 # 多软件用量工作区
 
-展示版本、包版本均为 `1.0.4200`。功能分支 `codex/feat/activity-source-workspace` 基于 ZCode 去重修复 `f13b21a`，安装升级以 `1.0.4101` 为基线。
+多软件采集工作区随 `1.0.4200` 引入。功能分支 `codex/feat/activity-source-workspace` 基于 ZCode 去重修复 `f13b21a`，安装升级以 `1.0.4101` 为基线。
 
 ## 记录的维度
 
@@ -22,19 +22,22 @@
 
 ## 页面与设置
 
-软件、环境和模型直接可选；更多筛选包含入口、接入和厂商。所选条件独立移除，重新进入时恢复；晚到的请求不能覆盖当前条件。型号筛选跨软件匹配同一原始型号，旧接口仍保留原有 Trae 通道键的语义。曲线、概览、环图和新增来源明细共用同一筛选结果，框选日期继续作用于明细。
+从 1.0.4501 起，Token 活动同时显示「模型厂商」「软件」「设备」和「模型」。三个分类可以叠加，例如筛选一台 SSH 设备上由 Qoder 调用的 Anthropic 官方 API。已标记自带 API 或有会话提供方记录，并且型号完整匹配官方 ID 或已核实的明确别名时，归入对应厂商。来自 Trae 和 WorkBuddy 的记录、明确的第三方接入、平台内置、自定义型号及缺少接入依据的记录，通过软件筛选查看。
+
+软件组包括 Codex、Claude Code、Antigravity、Cursor、ZCode、Qoder、DeepSeek Harness、Trae 和 WorkBuddy。其他软件的历史用量归入「其他软件」。每个软件显示一次，包含该软件执行的全部用量与原始型号。单台设备也能从「设备」直接选择。Multica 作为调度条件可叠加。同一事件沿用原 ID，只计一次。概览、趋势、热力图和模型排名共用这些筛选条件。
 
 设置分为外观与窗口、采集来源、同步与备份、提醒与更新、关于与安全。采集仅有一个编辑入口，旧 IPC 和 `activity-settings.json` 继续兼容。额外软件位置可以分别标记接入与入口；修改标记后重读同一日志，只更新归属元数据，原事件 ID 和 Token 不增加。没有实际读取依据时，状态只显示已配置。上次采集的失败详情保留在来源页。
 
 环境取消纳入后，同时退出 Token 活动、我的使用、实际单价分母和悬浮窗；指标及同步记录保留。软件关闭只停止后续采集，不隐藏历史。新识别的 SSH / WSL 和同步而来的虚拟环境默认未纳入，选择只对本机有效。来自同步的环境可以先选择历史，连接须在本机重新识别。同机不同别名保持原选择；旧 SSH 的 Codex 开关与环境纳入分开，重新纳入继续原采集行为。
 
-平台内置、接入未知的第三方软件用量不会自动并入模型厂商账单的单价分母。明确自带 API 才纳入相应厂商；原生软件自身厂商的历史兼容口径保留。活动原始记录仍完整可见。没有缓存细分的导出，其输入不被当作未命中输入，缓存命中率与缓存曲线仅使用已知细分的记录。
+平台内置、接入未知的第三方软件用量不会自动并入模型厂商账单的单价分母。Trae 和 WorkBuddy 自定义 API 的实际计费方无法仅凭模型名确认，其用量单列。其他软件明确自带 API 时沿用既有厂商口径；原生软件自身厂商的历史兼容口径保留。活动原始记录仍完整可见。没有缓存细分的导出，其输入不被当作未命中输入，缓存命中率与缓存曲线仅使用已知细分的记录。
 
 ## 采集能力
 
 | 软件 | 当前路径 | 边界 |
 | --- | --- | --- |
-| Codex | 本机、Multica、SSH、WSL、额外目录 | 复用增量和续聊校正规则，保留原事件 ID。 |
+| Codex | 本机、Multica、SSH、WSL、额外目录 | 复用增量和续聊校正规则，保留原事件 ID。可重读的本机会话记录提供方类别，保留历史用量。 |
+| Antigravity | 本机手动指定带采集时间的 CLI NDJSON | 读取 `step_update` 的 `DONE` 用量，按会话及步骤去重。累计 `result` 只用于 CLI 侧参考。 |
 | Claude Code | `~/.claude/projects` 的助手 JSONL | 同一消息多份快照不相加；后来的空占位不能擦掉已知用量。 |
 | Gemini CLI | `~/.gemini/tmp` 的会话 JSON / JSONL | 迁移、重写和 rewind 不增加第二笔用量。 |
 | Kimi Code | `~/.kimi/sessions/**/wire.jsonl` | 读取逐步 Token，缺少历史型号时保留未知。 |
@@ -53,6 +56,7 @@ SSH / WSL 通用投影支持 Codex、Claude、Gemini、Kimi、Qoder、CodeBuddy 
 - [Gemini 记录类型](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/services/chatRecordingTypes.ts)：支持历史 JSON 与追加 JSONL；只读取消息标识、时间、型号、Token 和工具名。推理并入输出，工具提示 Token 并入输入，核对原始总量。
 - [Kimi wire 类型](https://github.com/MoonshotAI/kimi-cli/blob/main/src/kimi_cli/wire/types.py)、[持久化格式](https://github.com/MoonshotAI/kimi-cli/blob/main/src/kimi_cli/wire/file.py)：读取步骤/尝试和 `StatusUpdate.token_usage`。上下文占比不是用量；未记录的历史型号保持未知。
 - [Qoder Transcript](https://docs.qoder.com/extensions/hooks)：部分版本只有工具和消息信息，不保证 Token。仅采纳具有明确原消息 ID 与完整用量字段的记录，缺失时显示字段不可用。
+- [Antigravity CLI 非交互输出](https://antigravity.google/docs/cli/headless/)提供已完成步骤的 Token。导出时须在事件或步骤的 `timestamp` 补入采集时的 RFC3339 时间。缺少时间的步骤显示待补采，模型字段缺失时标记为未知。尚未核验 IDE 的原生持久化格式。
 - [CodeBuddy 用量流](https://www.codebuddy.ai/docs/cli/stream-json-turn-usage)：会话累计、阶段和终态不能重复相加。当前读取原始助手消息用量；不把累计 `result.usage` 再加一遍。WorkBuddy 不自动借用 CodeBuddy 的历史身份，需选择自己的用量文件。
 - Cursor CSV 只采纳完整 Token 数及带时区的时间，不用费用、Credits 或文本量推算。缺少请求 ID 时按时间、型号、用量和重复次数保守去重，不保存导出中的邮件地址。字段与输入子项须对账；[官方用量事件结构](https://cursor.com/docs/account/teams/admin-api)也将输入、输出、缓存分开。CSV 并非所有账户版本都保证提供这些字段。
 - Claude 兼容助手记录中，非缓存输入、缓存读和缓存写互斥，三者组成输入总量。工具参数及正文始终不写入统计库。

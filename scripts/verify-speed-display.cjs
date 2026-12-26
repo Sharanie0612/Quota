@@ -1,3 +1,4 @@
+const { openPage } = require('./lib/navigation.cjs');
 // Synthetic, frozen calls isolate display changes from the five-second data poll.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require(process.env.QUOTA_PLAYWRIGHT_MODULE||'playwright');
@@ -16,7 +17,7 @@ async function main(){
       const page=await browser.newPage({viewport:{width:1360,height:1000},deviceScaleFactor:1,locale:'zh-CN',timezoneId:'Asia/Shanghai',colorScheme:'light',reducedMotion:'reduce'});page.on('pageerror',e=>errors.push(e.message));
       if(process.env.QUOTA_SPEED_BASELINE_JS)await page.route('**/assets/index-*.js',route=>route.fulfill({path:path.resolve(process.env.QUOTA_SPEED_BASELINE_JS),contentType:'application/javascript'}));
       await page.addInitScript(glass=>{window.demoAppearance={theme:'quota',mode:'system',glass,reduceEffects:false,collapsed:false,revision:Date.now()};localStorage.setItem('quota.appearance.v1',JSON.stringify(window.demoAppearance));window.speedDisplayProbe={strokes:0,lastStroke:''};const stroke=CanvasRenderingContext2D.prototype.stroke;CanvasRenderingContext2D.prototype.stroke=function(...args){if(this.canvas.matches('.speed-call-canvas canvas')){window.speedDisplayProbe.strokes++;window.speedDisplayProbe.lastStroke=this.strokeStyle;window.speedDisplayProbe.paintMode=document.documentElement.dataset.colorMode;window.speedDisplayProbe.paintCss=getComputedStyle(this.canvas).color;window.speedDisplayProbe.paintText=getComputedStyle(this.canvas).getPropertyValue('--text');}return stroke.apply(this,args);};},glass);
-      await page.goto(base);await page.getByRole('navigation',{name:'\u4e3b\u5bfc\u822a'}).getByRole('button',{name:'\u8f93\u51fa\u901f\u5ea6',exact:true}).click();await page.locator('.speed-plot').waitFor();await page.waitForFunction(()=>window.speedDisplayProbe.strokes>0);await page.keyboard.press('Tab');await page.locator('.speed-call-canvas svg').focus();await settle(page);
+      await page.goto(base);await openPage(page,'输出速度');await page.locator('.speed-plot').waitFor();await page.waitForFunction(()=>window.speedDisplayProbe.strokes>0);await page.keyboard.press('Tab');await page.locator('.speed-call-canvas svg').focus();await settle(page);
       await page.evaluate(()=>{const invoke=window.__TAURI_INTERNALS__.invoke;window.__TAURI_INTERNALS__.invoke=function(name,...args){if(name==='get_output_speed')return new Promise(()=>{});return invoke.call(this,name,...args);};window.speedMediaEvents=0;matchMedia('(resolution: 1dppx)').addEventListener('change',()=>window.speedMediaEvents++);});
       const initial=await state(page),cdp=await page.context().newCDPSession(page);
       for(const ratio of [2,1.5,1.25,1]){

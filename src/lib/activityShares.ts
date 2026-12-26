@@ -1,9 +1,16 @@
+import { activityFilterLabel, activityModelFilter } from './activityModels';
 import type { ActivityGroup } from './types';
 export interface Share {key:string;name:string;value:number}
-export function shares(rows:ActivityGroup[],name:(key:string)=>string,limit=5):Share[]{
-  const sorted=rows.filter(r=>Number.isFinite(r.tokens.total)&&r.tokens.total>0).map(r=>({key:r.key,name:name(r.key),value:r.tokens.total})).sort((a,b)=>b.value-a.value||a.key.localeCompare(b.key));
-  if(sorted.length<=limit)return sorted;
-  return [...sorted.slice(0,limit),{key:'__other__',name:'其他',value:sorted.slice(limit).reduce((sum,row)=>sum+row.value,0)}];
+export function modelShares(rows: ActivityGroup[]): Share[] {
+  const totals = new Map<string, number>();
+  for (const row of rows) {
+    const value = row.tokens.total;
+    if (!Number.isFinite(value) || value <= 0) continue;
+    const key = activityModelFilter(row.key);
+    totals.set(key, (totals.get(key) ?? 0) + value);
+  }
+  return [...totals].map(([key, value]) => ({key, name: activityFilterLabel(key), value}))
+    .sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
 }
 export function cacheShares(rows:ActivityGroup[]):Share[]{
   const input=rows.reduce((sum,row)=>sum+Math.max(0,row.tokens.input||0),0);

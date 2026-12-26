@@ -67,6 +67,7 @@ pub fn view(state: &AppState, account: &Account) -> AccountView {
     };
 
     let low = is_low(account, &status);
+    let credentials = secrets::credential_flags(&account.id);
 
     let balance_alternatives = def.map(providers::balance_alternatives).unwrap_or_default();
 
@@ -98,11 +99,11 @@ pub fn view(state: &AppState, account: &Account) -> AccountView {
         custom_method: account.custom_method.clone(),
         custom_body: account.custom_body.clone(),
         quota_total: account.quota_total,
-        has_key: secrets::has_api_key(&account.id),
+        has_key: credentials.api_key,
         needs_api_key: def.map(providers::needs_api_key).unwrap_or(true),
-        has_admin_key: secrets::has_admin_key(&account.id),
-        has_access_key: secrets::has_access_key(&account.id),
-        has_console_cookie: secrets::has_console_cookie(&account.id),
+        has_admin_key: credentials.admin_key,
+        has_access_key: credentials.access_key,
+        has_console_cookie: credentials.console_cookie,
         created_at: account.created_at.clone(),
         balance_supported,
         balance_note,

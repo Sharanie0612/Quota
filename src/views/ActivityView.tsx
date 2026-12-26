@@ -1,16 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useActivityReport, type ActivitySelection } from "../lib/useActivityReport";
-import { activityFilterLabel, activityModelName } from "../lib/activityModels";
 import { toast } from "../lib/store";
 import { newActivityIssues } from "../lib/activityIssues";
-import { accessNames, launcherNames, softwareNames, vendorNames, emptyActivityFilters, loadActivityFilters, saveActivityFilters } from "../lib/activityWorkspace";
-import { Button, EmptyState, Field, Notice, Seg } from "../components/ui";
+import { defaultActivityView, loadActivityFilters, saveActivityFilters } from "../lib/activityWorkspace";
+import { Button, EmptyState, Notice, Seg } from "../components/ui";
 import { ActivityCharts } from "../components/ActivityCharts";
 import { ActivityShares } from '../components/ActivityShares';
-import { ActivityModelPicker } from "../components/ActivityModelPicker";
-import { ActivityAttribution } from "../components/ActivityAttribution";
-import { IconChart, IconGear, IconRefresh } from "../components/icons";
-import type { ActivityFilters, ActivityGroup } from "../lib/types";
+import { ActivityFiltersBar } from "../components/ActivityFiltersBar";
+import { IconChart } from "../components/icons";
+import type { ActivityFilters } from "../lib/types";
 import type { ActivityMetric } from "../lib/activityCharts";
 const number = (n: number) => new Intl.NumberFormat("zh-CN").format(n);
 function ActivityNumber({value,compact}:{value:number|undefined;compact:boolean}) {
@@ -42,47 +40,26 @@ function ActivityNumber({value,compact}:{value:number|undefined;compact:boolean}
 }
 
 export function ActivityView({onOpenSources}:{onOpenSources?:()=>void}) {
-  const [initial]=useState(loadActivityFilters);
-  const [filters,setFilters]=useState(initial.filters);
-  const [days,setDays]=useState(initial.days);
-  const [model,setModel]=useState(initial.model);
+  const [view,setView]=useState(loadActivityFilters);
+  const {classification,days,model,launcher,environment}=view;
+  const filters=useMemo<ActivityFilters>(()=>({classification,launcher,environment}),[classification,launcher,environment]);
+  const setModel=(model:string)=>setView(previous=>({...previous,model}));
   const [compactNumbers,setCompactNumbers]=useState(true);
   const format=(n:number)=>compactNumbers?new Intl.NumberFormat("zh-CN",{notation:"compact",maximumFractionDigits:2}).format(n):number(n);
   const [metric,setMetric]=useState<ActivityMetric>("total");
   const [selection,setSelection]=useState<ActivitySelection|null>(null);
-  const [more,setMore]=useState(false);
-  const { modelScope, query, range, data, detailData, choices, availableModels, loading, busy, readError, rangeError, syncError, load, refresh } = useActivityReport(filters, days, model, selection);
-  useEffect(()=>{saveActivityFilters(filters,days,model);setSelection(null);},[query]);
+  const { query, range, data, detailData, choices, classifiedChoices, availableModels, loading, busy, readError, rangeError, syncError, load, refresh } = useActivityReport(filters, days, model, selection);
+  useEffect(()=>{saveActivityFilters(view);},[view]);
+  useEffect(()=>{setSelection(null);},[query]);
   useEffect(()=>{if(newActivityIssues([...(data?.errors??[]),...(syncError?[syncError]:[])]))toast("部分来源尚未采集完整，可在采集来源中查看详情。");},[data?.errors,syncError]);
-  const patchFilters=(patch:Partial<ActivityFilters>)=>setFilters(value=>({...value,...patch}));
-  const clearFilters=()=>{setFilters({...emptyActivityFilters});setModel("");setSelection(null);};
   const totals=data?.totals;
   const unavailableTokens=data?.coverage?.tokenRecords===0&&!!totals?.calls;
-  const facets=choices?.facets;
   const hasActivity=!!totals&&(totals.tokens.total>0||totals.calls>0||totals.sessions>0);
-  const devices=choices?.devices??[];
-  const environmentLabel=(id:string)=>{const found=devices.find(d=>d.id===id);return found?`${found.name}${devices.some(d=>d.id!==id&&d.name===found.name)?` · ${id.slice(0,8)}`:""}`:`环境 ${id.slice(0,8)}`;};
-  const label=(key:keyof ActivityFilters,value:string)=>(key==='software'?softwareNames[value]:key==='launcher'?launcherNames[value]:key==='access'?accessNames[value]:key==='vendor'?vendorNames[value]:environmentLabel(value))??value;
-  const chips=(Object.entries(filters) as [keyof ActivityFilters,string][]).filter(([,v])=>v);
-  const choose=(title:string,key:keyof ActivityFilters,rows:ActivityGroup[]|undefined,names:Record<string,string>,all:string)=> <Field label={title}><select className="select" aria-label={`统计${title}`} value={filters[key]} onChange={e=>patchFilters({[key]:e.target.value})}><option value="">{all}</option>{[...new Set([...(rows??[]).map(r=>r.key),...(filters[key]?[filters[key]]:[])])].map(value=><option key={value} value={value}>{names[value]??(key==='environment'?environmentLabel(value):value)}</option>)}</select></Field>;
-  const status=loading?'正在读取统计…':data?.updatedAt?`采集于 ${new Date(data.updatedAt).toLocaleString('zh-CN')}`:'尚未采集';
   return <div className="content-inner activity-page">
     {rangeError&&<Notice tone="error">{rangeError}</Notice>}
-    <section className="card activity-controls activity-workspace-controls" aria-label="活动筛选与采集">
-      <div className="activity-controls-main"><Seg value={days} onChange={setDays} options={[{value:'0',label:'全部历史'},{value:'7',label:'7 天'},{value:'30',label:'30 天'},{value:'90',label:'90 天'},{value:'365',label:'1 年'}]}/><div className="activity-controls-actions"><Button variant="primary" disabled={busy} onClick={()=>void refresh()}><IconRefresh size={14} className={busy?'spin':''}/>{busy?'更新中…':'更新用量'}</Button><Button variant="quiet" onClick={onOpenSources}><IconGear size={15}/>采集来源</Button></div></div>
-      <div className="activity-visible-filters">
-        {choose('软件','software',facets?.softwares??choices?.sources,softwareNames,'全部软件')}
-        {choose('环境','environment',facets?.environments??choices?.byDevice,{},'全部环境')}
-        <Field label="模型"><ActivityModelPicker key={modelScope} rows={availableModels} value={model} onChange={setModel} loading={loading} softwareView/></Field>
-      </div>
-      <div className="activity-controls-context"><Button size="sm" variant="quiet" aria-expanded={more} aria-controls="activity-more-filters" onClick={()=>setMore(v=>!v)}>更多筛选{filters.launcher||filters.access||filters.vendor?' · 已选':''} {more?'⌃':'⌄'}</Button><span className="activity-scope-summary">{chips.length||model?'':"全部软件 · 全部环境 · 全部模型"}</span><span className="activity-collection-status" role="status">{status}</span></div>
-      <div id="activity-more-filters" className="activity-more-fields" hidden={!more}>
-        {choose('调度入口','launcher',facets?.launchers,launcherNames,'全部入口')}
-        {choose('接入方式','access',facets?.accesses,accessNames,'全部接入')}
-        {choose('模型厂商','vendor',facets?.vendors,vendorNames,'全部厂商')}
-      </div>
-      {(chips.length>0||model||range)&&<div className="activity-filter-chips" aria-label="当前筛选">{chips.map(([key,value])=><button key={key} onClick={()=>patchFilters({[key]:''})} aria-label={`移除筛选 ${label(key,value)}`}>{label(key,value)} <span aria-hidden="true">×</span></button>)}{model&&<button onClick={()=>setModel('')} aria-label="移除模型筛选">{activityFilterLabel(model)} ×</button>}{range&&<button onClick={()=>setSelection(null)}>{range.from} — {range.to} ×</button>}<Button size="sm" variant="quiet" onClick={clearFilters}>清空筛选</Button></div>}
-    </section>
+    <ActivityFiltersBar value={view} choices={choices} classifiedChoices={classifiedChoices} models={availableModels}
+      range={range} loading={loading} busy={busy} onChange={setView} onClearRange={()=>setSelection(null)}
+      onRefresh={()=>void refresh()} onOpenSources={onOpenSources}/>
     {readError&&<Notice tone="warn" actions={<Button size="sm" disabled={loading} onClick={()=>void load()}>重试读取</Button>}><b>统计读取未完成</b><div>{readError}</div></Notice>}
     {(data?.errors.length||syncError)?<Notice tone="warn"><b>部分来源尚未采集完整</b><details className="activity-error-details"><summary>查看采集详情</summary><ul>{[...new Set([...(data?.errors??[]),...(syncError?[syncError]:[])])].map(message=><li key={message}>{message}</li>)}</ul></details></Notice>:null}
     <section className="card activity-overview" aria-label="用量概览" aria-busy={loading}>
@@ -104,12 +81,11 @@ export function ActivityView({onOpenSources}:{onOpenSources?:()=>void}) {
     {data?.coverage&&data.coverage.knownCacheInput<data.coverage.allInput&&<p className="hint activity-coverage">部分来源未提供缓存细分；命中率仅按已知缓存输入计算。</p>}
     {!data ? <section className="card activity-placeholder" role="status"><p>{loading ? "正在读取当前范围的活动记录…" : "读取失败后可重试；尚未获得统计结果。"}</p></section>
       : !hasActivity ? <section className="card activity-placeholder"><EmptyState icon={<IconChart size={26} />} title="当前范围暂无活动"
-        desc={data.updatedAt ? "试试其他软件、环境或更长的时间范围。" : "点击「更新用量」，读取本机仍保留的历史用量。"}
-        action={data.updatedAt ? <Button onClick={() => { clearFilters(); setDays("0"); }}>查看全部历史</Button> : undefined} /></section>
+        desc={data.updatedAt ? "试试其他厂商、软件、设备或更长的时间范围。" : "点击「更新用量」，读取本机仍保留的历史用量。"}
+        action={data.updatedAt ? <Button onClick={() => { setView(defaultActivityView); setSelection(null); }}>查看全部历史</Button> : undefined} /></section>
         : <>
           <div id="activity-charts"><ActivityCharts key={query} rows={["cached","uncached"].includes(metric)?data.cacheDaily??data.daily:data.daily} days={Number(days)} hourly={["cached","uncached"].includes(metric)?data.cacheHourly??data.hourly??[]:data.hourly??[]} format={format} model={model} metric={metric} setMetric={setMetric} range={range} onRange={range=>setSelection(range ? {query,range} : null)} /></div>
-          {detailData&&<ActivityShares report={detailData} format={format} onModel={key=>setModel(`model:${activityModelName(key)}`)} onSource={key=>patchFilters({software:key})} onMetric={setMetric}/>}
-          {detailData?.details&&<ActivityAttribution report={detailData} onFilter={patchFilters}/>}
+          {detailData&&<ActivityShares report={detailData} format={format} onModel={setModel} onMetric={setMetric}/>}
         </>}
   </div>;
 }

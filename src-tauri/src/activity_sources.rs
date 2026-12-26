@@ -22,6 +22,7 @@ pub const SOFTWARE: &[&str] = &[
     "trae",
     "workbuddy",
     "codebuddy",
+    "antigravity",
 ];
 pub fn known_software(value: &str) -> bool {
     SOFTWARE.contains(&value)
@@ -42,6 +43,7 @@ pub fn name(value: &str) -> &str {
         "trae" => "Trae",
         "workbuddy" => "WorkBuddy",
         "codebuddy" => "CodeBuddy",
+        "antigravity" => "Antigravity",
         "multica" => "Multica",
         _ => value,
     }
@@ -72,6 +74,16 @@ pub struct Origin {
     pub cache_known: bool,
     #[serde(default)]
     pub configuration_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_hint: Option<ApiHint>,
+}
+
+/// Explicit routing information available on a record. URLs and credentials are omitted.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase")]
+pub enum ApiHint {
+    Api,
+    ThirdParty,
 }
 fn cache_known() -> bool {
     true
@@ -130,6 +142,13 @@ pub fn launcher(event: &Metric) -> &str {
         .unwrap_or(if event.multica { "multica" } else { "unknown" })
 }
 pub fn access(event: &Metric) -> &str {
+    if event.source == "trae" {
+        match event.channel.as_str() {
+            "api" => return "api",
+            "trae" => return "builtin",
+            _ => {}
+        }
+    }
     event
         .origin
         .as_ref()
@@ -140,6 +159,20 @@ pub fn access(event: &Metric) -> &str {
             "api" => "api",
             _ => "unknown",
         })
+}
+/// These tools can use a proxy or a user-defined model name. The name alone
+/// does not identify the endpoint that served or billed the request.
+pub fn separate_route(software: &str, access: &str) -> Option<&'static str> {
+    match (software, access) {
+        ("trae", "api") => Some("trae-api"),
+        ("workbuddy", "api") => Some("workbuddy-api"),
+        ("trae", "unknown") => Some("trae-unknown"),
+        ("workbuddy", "unknown") => Some("workbuddy-unknown"),
+        _ => None,
+    }
+}
+pub fn usage_vendor(software: &str, access: &str, model: &str) -> &'static str {
+    separate_route(software, access).unwrap_or_else(|| super::model_vendor(model))
 }
 pub fn environment(event: &Metric) -> &str {
     event
@@ -162,6 +195,7 @@ pub fn decorate(event: &mut Metric, instance: &Instance, environment: &Environme
         evidence: "configured".into(),
         cache_known: true,
         configuration_revision: instance.revision,
+        api_hint: None,
     });
     if instance.software == "codex" && instance.launcher == "multica" {
         event.multica = true;
@@ -236,6 +270,7 @@ pub fn definitions() -> Vec<Definition> {
     Definition{id:"kimi",name:"Kimi Code",format:"kimi-wire",docs:"https://github.com/MoonshotAI/kimi-cli/blob/main/src/kimi_cli/wire/types.py",mode:"native"},
     Definition{id:"cursor",name:"Cursor",format:"cursor-csv",docs:"https://cursor.com/docs/account/usage",mode:"export"},
     Definition{id:"qoder",name:"Qoder",format:"qoder-jsonl",docs:"https://docs.qoder.com/extensions/hooks",mode:"conditional"},
+    Definition{id:"antigravity",name:"Antigravity",format:"antigravity-jsonl",docs:"https://antigravity.google/docs/cli/headless/",mode:"export"},
     Definition{id:"workbuddy",name:"WorkBuddy",format:"codebuddy-jsonl",docs:"https://www.codebuddy.ai/docs/cli/stream-json-turn-usage",mode:"bridge"},
     Definition{id:"codebuddy",name:"CodeBuddy",format:"codebuddy-jsonl",docs:"https://www.codebuddy.ai/docs/cli/codebuddy-dir",mode:"native"},
     Definition{id:"harness",name:"DeepSeek Harness",format:"harness",docs:"https://github.com/deepseek-ai/deepseek-harness",mode:"native"},
@@ -255,6 +290,9 @@ pub fn stable_id(value: &str) -> String {
     )
 }
 pub fn default_root(software: &str, home: &Path) -> String {
+    if !home.is_absolute() {
+        return String::new();
+    }
     match software {
         "claude" => home.join(".claude/projects"),
         "gemini" => home.join(".gemini/tmp"),
@@ -267,7 +305,10 @@ pub fn default_root(software: &str, home: &Path) -> String {
     .into()
 }
 pub fn defaults(o: &Options) -> Workspace {
-    let home = dirs::home_dir().unwrap_or_default();
+    let home = dirs::home_dir()
+        .or_else(|| std::env::var_os("USERPROFILE").map(std::path::PathBuf::from))
+        .filter(|p| p.is_absolute())
+        .unwrap_or_default();
     let mut environments = vec![Environment {
         id: o.device_id.clone(),
         name: o.device_name.clone(),
@@ -798,6 +839,7 @@ pub fn native_origin(
         evidence: "native".into(),
         cache_known: true,
         configuration_revision: 0,
+        api_hint: None,
     }
 }
 pub fn excluded(dir: &Path, o: &Options) -> Result<BTreeSet<String>, String> {
@@ -856,6 +898,9 @@ pub fn adopt_environments(dir: &Path, db: &Connection) -> Result<(), String> {
     Ok(())
 }
 pub fn direct_cost(event: &Metric) -> bool {
+    if matches!(software(event), "trae" | "workbuddy") {
+        return false;
+    }
     if access(event) == "api" {
         return true;
     }
@@ -1132,6 +1177,8 @@ pub struct Filters {
     pub access: String,
     #[serde(default)]
     pub vendor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classification: Option<super::report::classification::Filter>,
 }
 impl Filters {
     pub fn matches(&self, e: &Metric) -> bool {
@@ -1139,6 +1186,6 @@ impl Filters {
             && (self.launcher.is_empty() || self.launcher == launcher(e))
             && (self.environment.is_empty() || self.environment == environment(e))
             && (self.access.is_empty() || self.access == access(e))
-            && (self.vendor.is_empty() || self.vendor == super::model_vendor(&e.model))
+            && (self.vendor.is_empty() || self.vendor == usage_vendor(software(e), access(e), &e.model))
     }
 }

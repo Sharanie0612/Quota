@@ -54,7 +54,7 @@ fn check_trae_vendor(root:&Path) {
  }
  let report=|filter:&str|activity::report_filtered(&dir,None,None,None,Some(filter.into())).unwrap();
  assert_eq!(report("").totals.tokens.total,100);
- for(filter,total)in[("vendor:trae",90),("channel:trae",20),("channel:api",30),("channel:unknown",40),("vendor:deepseek",10),("deepseek-v4-pro",10)]{assert_eq!(report(filter).totals.tokens.total,total,"{filter}");}
+ for(filter,total)in[("model:deepseek-v4-pro",30),("route:trae-api",30),("route:trae-unknown",40),("vendor:trae",90),("channel:trae",20),("channel:api",30),("channel:unknown",40),("vendor:deepseek",10),("deepseek-v4-pro",10)]{assert_eq!(report(filter).totals.tokens.total,total,"{filter}");}
  assert!(report("").available_models.iter().any(|m|m.key=="deepseek-v4-pro\u{1f}unknown"));
  assert_eq!(report("vendor:trae").channels.iter().map(|r|r.tokens.total).sum::<u64>(),90);
  println!("PASS Trae vendor, own quota/API/unknown channels and official model isolation");

@@ -100,7 +100,66 @@ fn full_calls(root:&Path){
  assert!(speed::report(&dir,"other","codex",0,"").unwrap().calls.is_empty());
  println!("PASS complete per-call history beyond 24 records, stable IDs, order and model/device filtering");
 }
+fn reconciliation(root: &Path) {
+    let t = chrono::Utc::now().timestamp_millis() - 10_000;
+    let transcript = envelope(t,"session_meta",json!({"id":"timing"}))
+        + &envelope(t,"turn_context",json!({"model":"test"}))
+        + &response(t,1,240,40,(240,40),false);
+    let lines: Vec<Value> = transcript.lines().map(|s| serde_json::from_str(s).unwrap()).collect();
+    let (count, before) = lines.split_last().unwrap();
+    let parse = |extra: Option<Value>, count: &Value| {
+        let mut cursor=activity::Cursor::default();
+        for line in before { activity::parse_codex(line,&mut cursor,OWNER); }
+        if let Some(extra)=extra { activity::parse_codex(&extra,&mut cursor,OWNER); }
+        activity::parse_codex(count,&mut cursor,OWNER).unwrap()
+    };
+    let valid = parse(None,count);
+    assert!(valid.speed.as_ref().unwrap().measures(&valid));
+    for payload in [json!({"type":"turn_aborted"}),json!({"type":"token_count","info":null})] {
+        let extra=serde_json::from_str(&envelope(t+2002,"event_msg",payload)).unwrap();
+        assert!(parse(Some(extra),count).speed.is_none());
+    }
+    let mut mismatch=count.clone();
+    mismatch["payload"]["response_id"]=json!("another-response");
+    assert!(parse(None,&mismatch).speed.is_none());
+    let dir=root.join("reconciliation");
+    setup(&dir,root,OWNER);
+    activity::report(&dir,None,None,None).unwrap();
+    let db=rusqlite::Connection::open(dir.join("activity.sqlite")).unwrap();
+    let mut original=valid;
+    original.timestamp=t+90_000; // usage is written after the selected window
+    let mut old_partial=original.clone();
+    let sample=old_partial.speed.as_mut().unwrap();
+    sample.request_id="0".repeat(64);
+    sample.output_tokens=100;
+    activity::merge_metric(&db,&old_partial,false).unwrap();
+    activity::merge_metric(&db,&original,false).unwrap();
+    activity::merge_metric(&db,&old_partial,false).unwrap();
+    assert_eq!(speed::report_minutes(&dir,"","codex",0,"test",0,1).unwrap().summary.samples,1);
+    let mut copy=original.clone();copy.id=format!("{:064x}",111);
+    activity::merge_metric(&db,&copy,false).unwrap();
+    let mut partial=original.clone();partial.id=format!("{:064x}",112);
+    let sample=partial.speed.as_mut().unwrap();sample.request_id="e".repeat(64);sample.output_tokens=100;
+    activity::merge_metric(&db,&partial,false).unwrap();
+    let report=speed::report_minutes(&dir,"","codex",0,"test",0,1).unwrap();
+    assert_eq!((report.summary.samples,report.coverage.timed_records,report.coverage.output_records),(1,1,3));
+    assert_eq!(report.summary.average,Some(100.0));
+    let mut remote=original.clone();
+    remote.id=format!("{:064x}",114);
+    remote.device="00000000-0000-4000-8000-000000000002".into();
+    activity::merge_metric(&db,&remote,false).unwrap();
+    for owner in ["", OWNER, &remote.device] {
+        let selected=speed::report_minutes(&dir,owner,"codex",0,"test",0,1).unwrap();
+        assert_eq!(selected.summary.samples,1);
+    }
+    let mut conflict=original.clone();conflict.id=format!("{:064x}",113);
+    conflict.speed.as_mut().unwrap().duration_ms=1500;
+    activity::merge_metric(&db,&conflict,false).unwrap();
+    let conflict=speed::report_minutes(&dir,"","codex",0,"test",0,1).unwrap();
+    assert!(conflict.calls.is_empty() && conflict.summary.average.is_none());
+    println!("PASS request boundaries, replayed and conflicting measurements, partial usage and late settlement coverage");
+}
 fn main(){
-    let root=std::env::current_dir().unwrap().join("../target/output-speed-checks").join(uuid::Uuid::new_v4().to_string());fs::create_dir_all(&root).unwrap();synthetic(&root);fast_cycle(&root);incremental(&root);stream_metadata(&root);full_calls(&root);
+    let root=std::env::current_dir().unwrap().join("../target/output-speed-checks").join(uuid::Uuid::new_v4().to_string());fs::create_dir_all(&root).unwrap();reconciliation(&root);synthetic(&root);fast_cycle(&root);incremental(&root);stream_metadata(&root);full_calls(&root);
     if let Some(home)=std::env::args().nth(1){let dir=root.join("live-isolated");setup(&dir,Path::new(&home),OWNER);activity::collect(&dir).unwrap();let report=speed::report(&dir,"","codex",7,"").unwrap();println!("LIVE {}",serde_json::to_string(&report.summary).unwrap());fs::write(root.join("live-speed-report.json"),serde_json::to_vec(&report).unwrap()).unwrap();}
 }

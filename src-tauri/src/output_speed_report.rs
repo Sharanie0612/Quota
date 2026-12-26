@@ -2,7 +2,7 @@ use super::{database, known_device_names, now, options, Metric, OptionsDevice};
 use crate::{activity::speed_live, AppState};
 use serde::Serialize;
 use serde_json::Value;
-use std::{collections::{BTreeMap,BTreeSet}, path::Path};
+use std::{collections::{btree_map::Entry,BTreeMap,BTreeSet}, path::Path};
 use tauri::Manager;
 
 #[derive(Default, Clone, Serialize)]
@@ -78,14 +78,34 @@ pub fn report_minutes(dir:&Path,device:&str,source:&str,days:u32,model:&str,reso
     let bucket_ms=i64::from(bucket_seconds)*1000;
     let mut statement=db.prepare("SELECT body FROM metrics WHERE json_extract(body,'$.speed') IS NOT NULL AND json_extract(body,'$.speed.completedAt')>=?1 AND json_extract(body,'$.speed.completedAt')<=?2").map_err(|_|"读取输出速度失败")?;
     let rows=statement.query_map(rusqlite::params![requested_start,end],|row|row.get::<_,String>(0)).map_err(|_|"读取输出速度失败")?;
-    let mut models=BTreeSet::new();let mut measured=Vec::new();
+    let mut models=BTreeSet::new();
+    let mut responses=BTreeMap::<String,Option<CompletedOutput>>::new();
+    let mut coverage=Coverage::default();
     for row in rows {
         let event:Metric=serde_json::from_str(&row.map_err(|_|"读取输出速度失败")?).map_err(|_|"输出速度记录损坏")?;
         let Some(sample)=&event.speed else{continue};
-        if !sample.valid(&event)||excluded.contains(&event.device)||(!device.is_empty()&&device!=event.device)||(!source.is_empty()&&source!=event.source){continue}
+        if event.source!="codex" || event.kind!="tokens" || event.tokens.output<=event.tokens.reasoning || excluded.contains(&event.device)||(!source.is_empty()&&source!=event.source){continue}
+        if !device.is_empty() && device != event.device { continue; }
+        if model.is_empty() || model == event.model { coverage.output_records += 1; }
         models.insert(event.model.clone());
-        measured.push(CompletedOutput {id:event.id,model:event.model,device:event.device,started_at:sample.started_at,completed_at:sample.completed_at,output_tokens:sample.output_tokens,duration_ms:sample.duration_ms,speed:sample.output_tokens as f64*1000./sample.duration_ms as f64});
+        if !sample.measures(&event) { continue; }
+        let key=sample.request_id.clone();
+        let call=CompletedOutput {id:event.id,model:event.model,device:event.device,started_at:sample.started_at,completed_at:sample.completed_at,output_tokens:sample.output_tokens,duration_ms:sample.duration_ms,speed:sample.output_tokens as f64*1000./sample.duration_ms as f64};
+        match responses.entry(key) {
+            Entry::Vacant(slot) => { slot.insert(Some(call)); }
+            Entry::Occupied(mut slot) => {
+                if let Some(first)=slot.get_mut() {
+                    if (first.started_at,first.completed_at,first.duration_ms,first.output_tokens,&first.model)
+                        != (call.started_at,call.completed_at,call.duration_ms,call.output_tokens,&call.model) {
+                        slot.insert(None);
+                    } else if (&call.device,&call.id)<(&first.device,&first.id) {
+                        *first=call;
+                    }
+                }
+            }
+        }
     }
+    let mut measured:Vec<_>=responses.into_values().flatten().collect();
     let mut groups=BTreeMap::<String,Vec<CompletedOutput>>::new();
     for row in &measured {groups.entry(row.model.clone()).or_default().push(row.clone());}
     let mut by_model:Vec<ModelSummary>=groups.into_iter().map(|(model,rows)|ModelSummary{model,summary:summarize(&rows),latest_at:rows.iter().map(|row|row.completed_at).max().unwrap_or(0)}).collect();
@@ -101,11 +121,16 @@ pub fn report_minutes(dir:&Path,device:&str,source:&str,days:u32,model:&str,reso
         let point=buckets.entry((bin,row.model.clone())).or_insert_with(||Point{timestamp:bin,model:row.model.clone(),..Default::default()});
         point.output_tokens=point.output_tokens.saturating_add(row.output_tokens);point.duration_ms=point.duration_ms.saturating_add(row.duration_ms);point.samples+=1;
     }
-    let mut coverage=Coverage{timed_records:summary.samples,..Default::default()};
-    let mut statement=db.prepare("SELECT json_extract(body,'$.device'),json_extract(body,'$.model') FROM metrics WHERE json_extract(body,'$.source')='codex' AND json_extract(body,'$.kind')='tokens' AND json_extract(body,'$.timestamp')>=?1 AND json_extract(body,'$.timestamp')<=?2 AND COALESCE(json_extract(body,'$.tokens.output'),0)>COALESCE(json_extract(body,'$.tokens.reasoning'),0)").map_err(|_|"读取计时覆盖率失败")?;
+    coverage.timed_records=summary.samples;
+    // Timed observations above use their completion time. Only untimed output
+    // uses the ledger timestamp, including when the count arrived another day.
+    let mut statement=db.prepare("SELECT json_extract(body,'$.device'),json_extract(body,'$.model') FROM metrics WHERE json_extract(body,'$.source')='codex' AND json_extract(body,'$.kind')='tokens' AND json_extract(body,'$.speed') IS NULL AND json_extract(body,'$.timestamp')>=?1 AND json_extract(body,'$.timestamp')<=?2 AND COALESCE(json_extract(body,'$.tokens.output'),0)>COALESCE(json_extract(body,'$.tokens.reasoning'),0)").map_err(|_|"读取计时覆盖率失败")?;
     for row in statement.query_map(rusqlite::params![requested_start,end],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?))).map_err(|_|"读取计时覆盖率失败")? {
         let (owner,name)=row.map_err(|_|"读取计时覆盖率失败")?;
-        if !excluded.contains(&owner)&&(device.is_empty()||device==owner)&&(model.is_empty()||model==name)&&(source.is_empty()||source=="codex"){coverage.output_records+=1;}
+        if !excluded.contains(&owner)&&(device.is_empty()||device==owner)&&(source.is_empty()||source=="codex"){
+            if model.is_empty()||model==name { coverage.output_records+=1; }
+            models.insert(name);
+        }
     }
     measured.sort_by(|a,b|b.completed_at.cmp(&a.completed_at).then_with(||a.id.cmp(&b.id)));
     let calls=measured.clone();measured.truncate(24);

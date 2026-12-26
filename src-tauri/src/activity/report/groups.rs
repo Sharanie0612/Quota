@@ -1,4 +1,4 @@
-use super::{model_vendor, sources, Group, Metric, Tokens, UsageDetail};
+use super::{sources, Group, Metric, Tokens, UsageDetail};
 use std::collections::{BTreeMap, HashSet};
 
 #[derive(Default)]
@@ -93,7 +93,7 @@ impl Details {
             .0
             .into_iter()
             .map(|(key, counts)| UsageDetail {
-                vendor: model_vendor(&key.model).into(),
+                vendor: sources::usage_vendor(&key.software, &key.access, &key.model).into(),
                 software: key.software,
                 launcher: key.launcher,
                 environment: key.environment,

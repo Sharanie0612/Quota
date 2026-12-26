@@ -1,6 +1,6 @@
 //! Bounded, read-only native records. No text, tool arguments, endpoint or auth
 //! values are persisted. Unsupported usage stays unavailable, never estimated.
-use super::{decorate, Environment, Instance, SourceStatus};
+use super::{decorate, ApiHint, Environment, Instance, SourceStatus};
 use crate::activity::{self, hash, label, merge_metric, Metric, Tokens};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -43,7 +43,8 @@ pub struct ReaderCursor {
 }
 pub fn context_digest(instance: &Instance, environment: &Environment, roots: &[PathBuf]) -> String {
     hash(&format!(
-        "1:{}:{}:{}:{}:{roots:?}",
+        "{}:{}:{}:{}:{}:{roots:?}",
+        if matches!(instance.software.as_str(), "codex" | "claude" | "qoder" | "codebuddy") { 2 } else if instance.software == "workbuddy" { 3 } else { 1 },
         instance.launcher, instance.access, instance.revision, environment.kind
     ))
 }
@@ -175,10 +176,14 @@ pub fn parse_line(
         return Ok(activity::parse_codex(row, &mut c.codex, &environment.id)
             .map(|mut e| {
                 decorate(&mut e, instance, environment, "codex-jsonl");
+                if let Some(origin) = &mut e.origin { origin.api_hint = c.codex.api_hint; }
                 e
             })
             .into_iter()
             .collect());
+    }
+    if instance.format == "antigravity-jsonl" {
+        return parse_antigravity(row, c, instance, environment);
     }
     if instance.format == "kimi-wire" {
         return parse_kimi(row, c, instance, environment);
@@ -234,12 +239,6 @@ pub fn parse_line(
                 origin.evidence = "native".into();
             }
         }
-        if let Some(source) = text(row, "access").filter(|s| matches!(*s, "builtin" | "api")) {
-            if let Some(origin) = &mut event.origin {
-                origin.access = source.into();
-                origin.evidence = "native".into();
-            }
-        }
         events.push(event);
     }
     if let Some(parts) = message.get("content").and_then(Value::as_array) {
@@ -259,12 +258,26 @@ pub fn parse_line(
             }
         }
     }
+    let relay = text(row, "access").is_some_and(|value| matches!(
+        value.trim().to_ascii_lowercase().replace('_', "-").as_str(), "proxy" | "third-party" | "third-party-api"
+    ));
+    let recorded_access = text(row, "access").and_then(|value| {
+        if instance.software == "workbuddy" {
+            return match value.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+                "builtin" => Some("builtin"),
+                "api" | "byok" | "custom" | "custom-api" | "third-party" | "third-party-api" => Some("api"),
+                _ => None,
+            };
+        }
+        matches!(value, "builtin" | "api").then_some(value)
+    });
     for event in &mut events {
         if let Some(origin) = &mut event.origin {
-            if let Some(access) = text(row, "access").filter(|s| matches!(*s, "builtin" | "api")) {
+            if let Some(access) = recorded_access {
                 origin.access = access.into();
                 origin.evidence = "native".into();
             }
+            if relay { origin.api_hint = Some(ApiHint::ThirdParty); }
             if text(row, "cwd").is_some_and(|cwd| {
                 c.multica_roots
                     .iter()
@@ -372,6 +385,51 @@ fn parse_gemini_line(
     // patches are deliberately ignored; they are not additional requests.
     gemini_message(row, c, instance, environment, 0)
 }
+fn parse_antigravity(
+    row: &Value,
+    cursor: &mut ReaderCursor,
+    instance: &Instance,
+    environment: &Environment,
+) -> Result<Vec<Metric>, String> {
+    if text(row, "event") == Some("init") {
+        cursor.session = text(row, "conversation_id").unwrap_or_default().into();
+        cursor.model = text(&row["init"], "model").unwrap_or_default().into();
+        return Ok(Vec::new());
+    }
+    let step = &row["step_update"];
+    if text(row, "event") != Some("step_update") || text(step, "state") != Some("DONE") {
+        return Ok(Vec::new());
+    }
+    let Some(usage) = step.get("usage").filter(|usage| !usage.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let session = text(step, "conversation_id").ok_or("Antigravity 记录缺少会话标识")?;
+    let index = step["step_index"].as_u64().ok_or("Antigravity 记录缺少步骤标识")?;
+    let at = row.get("timestamp").and_then(timestamp)
+        .or_else(|| step.get("timestamp").and_then(timestamp))
+        .ok_or("Antigravity 用量步骤缺少明确的采集时间")?;
+    let model = text(step, "model").or_else(|| {
+        (cursor.session == session && !cursor.model.is_empty()).then_some(cursor.model.as_str())
+    }).unwrap_or("未知模型");
+    let tokens = checked(Tokens {
+        input: count(usage, "input_tokens", true)?,
+        output: count(usage, "output_tokens", true)?,
+        cached: count(usage, "cache_read_tokens", false)?,
+        reasoning: count(usage, "thinking_tokens", false)?,
+        cache_write: 0,
+        total: count(usage, "total_tokens", true)?,
+    })?;
+    if tokens.total == 0 { return Ok(Vec::new()); }
+    // The final result repeats the steps' counters. The conversation and step
+    // identify a settled observation across duplicate notifications and copies.
+    let mut event = make(instance, environment, &format!("antigravity:step:{session}:{index}"),
+        session, model, at, tokens, at as u64);
+    if let Some(origin) = &mut event.origin {
+        origin.cache_known = usage.get("cache_read_tokens").is_some();
+    }
+    Ok(vec![event])
+}
+
 fn parse_kimi(
     row: &Value,
     c: &mut ReaderCursor,

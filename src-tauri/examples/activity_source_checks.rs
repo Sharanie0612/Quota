@@ -208,7 +208,7 @@ fn native_formats(root: &Path) {
     let mut built = assistant("workbuddy-1", "wb-session", "claude-sonnet-4-6", 200);
     built["access"] = json!("builtin");
     let mut api = assistant("workbuddy-2", "wb-session", "gpt-6.1-sol", 300);
-    api["access"] = json!("api");
+    api["access"] = json!("Third_Party_API");
     append(
         &workbuddy,
         &[
@@ -228,7 +228,7 @@ fn native_formats(root: &Path) {
         sources::access(&wb[0]) == "api" || sources::access(&wb[1]) == "api",
         true
     );
-    assert_eq!(wb.iter().filter(|e| sources::direct_cost(e)).count(), 1);
+    assert!(wb.iter().all(|e| !sources::direct_cost(e)));
     let mut bad = assistant("bad", "bad-session", "bad-model", 100);
     bad["message"]["usage"]["input_tokens"] = json!(-1);
     append(&logs.join("claude/bad.jsonl"), &[bad]);
@@ -262,7 +262,16 @@ fn native_formats(root: &Path) {
     assert_eq!(r.daily.iter().map(|r| r.tokens.total).sum::<u64>(), 300);
     assert_eq!(r.models.iter().map(|r| r.tokens.total).sum::<u64>(), 300);
     assert_eq!(r.details.len(), 1);
-    assert_eq!(r.details[0].vendor, "custom");
+    assert_eq!(r.details[0].vendor, "workbuddy-api");
+    let scoped = |model: &str, vendor: &str| activity::report_workspace(
+        &dir, None, None, None, Some(model.into()), None, None,
+        Filters { software: "workbuddy".into(), vendor: vendor.into(), ..Default::default() }
+    ).unwrap().totals.tokens.total;
+    assert_eq!(scoped("model:gpt-6.1-sol", ""), 0);
+    assert_eq!(scoped("", "custom"), 0);
+    assert_eq!(scoped("route:workbuddy-api", ""), 300);
+    assert_eq!(scoped("gpt-6.1-sol\u{1f}workbuddy-api", ""), 300);
+    assert_eq!(scoped("model:claude-sonnet-4-6", ""), 200);
     let mut changed = c.clone();
     changed.launcher = "multica".into();
     changed.access = "api".into();
@@ -281,6 +290,60 @@ fn native_formats(root: &Path) {
         .all(|e| sources::launcher(e) == "direct"));
     assert_eq!(total(&db), 910);
     println!("PASS Claude streaming/copied logs/partial tails, Gemini formats/rewinds/subsets, Kimi steps/retries/unknown model, WorkBuddy cross-provider access, Qoder unavailable fields, isolated failures, privacy and filter intersections");
+}
+
+fn antigravity_steps(root: &Path) {
+    let (data, mut db) = setup(&root.join("antigravity"));
+    let path = root.join("antigravity/stream.jsonl");
+    let id = "13a08909-8a2c-44e6-a735-11410997774a";
+    let init = json!({"event":"init","conversation_id":id,"init":{"model":"gemini-3-flash-preview"}});
+    let mut done = json!({"event":"step_update","timestamp":"2026-11-20T08:30:00Z","step_update":{
+        "conversation_id":id,"step_index":3,"state":"DONE","text_delta":"PRIVATE_TEXT","usage":{
+            "input_tokens":130,"output_tokens":20,"thinking_tokens":6,"cache_read_tokens":40,"total_tokens":150
+        }
+    }});
+    let mut active = done.clone();
+    active["step_update"]["state"] = json!("ACTIVE");
+    let summary = json!({"event":"result","result":{"conversation_id":id,"usage":done["step_update"]["usage"]}});
+    append(&path, &[init.clone(),active,done.clone(),done.clone(),summary]);
+    let source = instance("antigravity", &path);
+    let collect = |db: &mut Connection, source: &Instance| sources::readers::collect(db, source, &environment()).unwrap();
+    let (changed,status)=collect(&mut db,&source);
+    assert_eq!((changed,status.state.as_str()),(1,"ready"));
+    assert_eq!(collect(&mut db,&source).0,0);
+    let rows=events(&db);
+    assert_eq!(rows.len(),1);
+    assert_eq!((rows[0].source.as_str(),rows[0].model.as_str(),rows[0].tokens.total),("antigravity","gemini-3-flash-preview",150));
+    assert!(!serde_json::to_string(&rows).unwrap().contains("PRIVATE_TEXT"));
+    let copy=root.join("antigravity/copied.jsonl");
+    append(&copy,&[init,done.clone()]);
+    collect(&mut db, &instance("antigravity", &copy));
+    let repeated = events(&db);
+    assert_eq!(repeated.len(), 1);
+    assert_eq!(repeated[0].id, rows[0].id);
+    assert!(repeated[0].tokens == rows[0].tokens);
+    done.as_object_mut().unwrap().remove("timestamp");
+    done["step_update"]["step_index"]=json!(8);
+    append(&path,&[done]);
+    assert_eq!(collect(&mut db,&source).1.state,"partial");
+    assert_eq!(total(&db),150);
+    let mut prior_source = rows[0].clone();
+    prior_source.id = "b".repeat(64);
+    prior_source.source = "claude".into();
+    prior_source.origin.as_mut().unwrap().software = "claude".into();
+    activity::merge_metric(&db, &prior_source, true).unwrap();
+    let packets = activity::cloud_packets(&data).unwrap();
+    assert_eq!(packets.len(), 2);
+    let mut sources: Vec<String> = packets.into_iter().map(|(_, body)| {
+        let packet: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(packet["schema"], 2);
+        let events = packet["events"].as_array().unwrap();
+        assert_eq!(events.len(), 1);
+        events[0]["source"].as_str().unwrap().to_owned()
+    }).collect();
+    sources.sort();
+    assert_eq!(sources, ["antigravity","claude"]);
+    println!("PASS Antigravity settled steps, cumulative-result exclusion, replay, timestamps and isolated legacy sync");
 }
 
 fn csv_formats(root: &Path) {
@@ -559,11 +622,13 @@ fn remote_projection(root: &Path, python: &str) {
     println!("PASS remote fixed whitelist, identity-only probe, 4000-record pagination, persisted offsets and canonical replay; real SSH/WSL connections not exercised");
 }
 fn main() {
+    assert!(sources::default_root("claude", Path::new("")).is_empty());
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target/activity-source-checks")
         .join(uuid::Uuid::new_v4().to_string());
     fs::create_dir_all(&root).unwrap();
     native_formats(&root);
+    antigravity_steps(&root);
     csv_formats(&root);
     workspace_and_sync(&root);
     if let Some(python) = std::env::args().nth(1) {

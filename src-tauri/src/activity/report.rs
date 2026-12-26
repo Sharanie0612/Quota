@@ -9,6 +9,7 @@ use std::{collections::HashMap, fs, path::Path};
 
 mod groups;
 use groups::{Counts, Details, Groups, SourceGroups};
+pub mod classification;
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +47,13 @@ pub struct Report {
     pub cache: Vec<Group>,
     pub cache_daily: Vec<Group>,
     pub cache_hourly: Vec<Group>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub classification: Option<ClassifiedChoices>,
+}
+#[derive(Default, Serialize)]
+pub struct ClassifiedChoices {
+    pub categories: Vec<Group>,
+    pub softwares: Vec<Group>,
 }
 #[derive(Serialize)]
 pub struct Facets {
@@ -79,16 +87,18 @@ pub struct UsageDetail {
 const CHANNEL_SEPARATOR: char = '\u{1f}';
 
 fn channel(event: &Metric) -> &str {
-    if event.channel.is_empty() {
-        "unknown"
-    } else {
-        &event.channel
+    match sources::access(event) {
+        "builtin" => "trae",
+        "api" => "api",
+        _ => "unknown",
     }
 }
 
 fn model_key(event: &Metric) -> String {
     let channel = if event.source == "trae" {
         channel(event)
+    } else if event.source == "workbuddy" {
+        sources::separate_route("workbuddy", sources::access(event)).unwrap_or("")
     } else {
         &event.channel
     };
@@ -104,21 +114,24 @@ fn model_matches(filter: &str, event: &Metric) -> bool {
         return true;
     }
     if let Some(model) = filter.strip_prefix("model:") {
-        return model == event.model;
+        return model == event.model && sources::separate_route(&event.source, sources::access(event)).is_none();
+    }
+    if let Some(route) = filter.strip_prefix("route:") {
+        return Some(route) == sources::separate_route(&event.source, sources::access(event));
     }
     if let Some(vendor) = filter.strip_prefix("vendor:") {
         return if vendor == "trae" {
             event.source == "trae"
         } else {
-            event.source != "trae" && vendor == model_vendor(&event.model)
+            event.source != "trae" && vendor == sources::usage_vendor(&event.source, sources::access(event), &event.model)
         };
     }
     if let Some(name) = filter.strip_prefix("channel:") {
         return event.source == "trae" && name == channel(event);
     }
     match filter.split_once(CHANNEL_SEPARATOR) {
-        Some((model, name)) => model == event.model && name == channel(event),
-        None => event.source != "trae" && filter == event.model,
+        Some(_) => filter == model_key(event),
+        None => event.source != "trae" && filter == event.model && sources::separate_route(&event.source, sources::access(event)).is_none(),
     }
 }
 
@@ -143,6 +156,8 @@ struct ReportGroups {
     cache_days: Groups,
     cache_hours: Groups,
     coverage: Coverage,
+    categories: Groups,
+    activity_software: Groups,
 }
 
 impl ReportGroups {
@@ -156,15 +171,34 @@ impl ReportGroups {
     ) {
         // Device, date and legacy source filters apply before computing any choices.
         self.choices.add(event, session);
-        self.vendors.add(model_vendor(&event.model), event, session);
+        self.vendors.add(sources::usage_vendor(&event.source, sources::access(event), &event.model), event, session);
         if !filters.matches(event) {
             return;
         }
-        let token_key = (event.kind == "tokens").then(|| model_key(event));
+        let model_key = if let Some(view) = &filters.classification {
+            let software = classification::software_group(event);
+            let group = classification::group(event, software);
+            self.categories.add(&group, event, session);
+            self.activity_software.add(software, event, session);
+            if (!view.group.is_empty() && view.group != group)
+                || (!view.software.is_empty() && view.software != software)
+            {
+                return;
+            }
+            classification::model_key(&group, &event.model)
+        } else {
+            model_key(event)
+        };
+        let token_key = (event.kind == "tokens").then_some(model_key.as_str());
         if let Some(key) = &token_key {
             self.available_models.add(key, event, session);
         }
-        if !model_matches(model, event) {
+        let matches_model = if filters.classification.is_some() {
+            model.is_empty() || model == model_key
+        } else {
+            model_matches(model, event)
+        };
+        if !matches_model {
             return;
         }
 
@@ -197,7 +231,7 @@ impl ReportGroups {
         }
     }
 
-    fn finish(self, options: Options, devices: Vec<OptionsDevice>, dir: &Path) -> Report {
+    fn finish(self, options: Options, devices: Vec<OptionsDevice>, dir: &Path, classified: bool) -> Report {
         let status: Value = fs::read(dir.join("activity-status.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -246,6 +280,10 @@ impl ReportGroups {
             cache: self.cache_models.finish(),
             cache_daily: self.cache_days.finish(),
             cache_hourly: self.cache_hours.finish(),
+            classification: classified.then(|| ClassifiedChoices {
+                categories: self.categories.finish(),
+                softwares: self.activity_software.finish(),
+            }),
         }
     }
 }
@@ -405,5 +443,5 @@ pub fn report_workspace(
         }
     }
     let devices = known_device_names(&db, &options)?;
-    Ok(groups.finish(options, devices, dir))
+    Ok(groups.finish(options, devices, dir, filters.classification.is_some()))
 }

@@ -40,7 +40,7 @@ Top-up links open the provider’s website. Quota calculates statistics from the
 | **Account Overview** | Check balances, remaining subscription allowances, query status, and low-balance alerts. Track cumulative top-ups and spending separately. |
 | **My Usage** | Review CNY spending, token usage, and effective unit costs. Record and edit expenses, filter by month or provider, and export details. |
 | **AI Models** | Compare the 30 most recently released models by Intelligence Index and Cost per Task. Search models, select by provider, and switch evaluation configurations. |
-| **Token Activity** | Filter trends and usage shares by tool, model, or environment. Inspect the launcher, API access method, and model provider. |
+| **Token Activity** | Filter trends and usage shares by model provider, agent, device, model, and Multica. |
 | **Output Speed** | See one speed measurement per completed call. Filter by time, model, and device. The widget shows running tasks. |
 | **Settings** | Configure themes, visual effects, collection frequency, notifications, the widget, backups, and cross-device sync. |
 
@@ -70,13 +70,13 @@ The default view covers the past seven days. Each point plots one call’s compl
 
 The screen-edge widget shows running tasks, model names, start times, elapsed time, and today’s and all-time token totals.
 
-**Speed updates when a response has complete usage data.** The local Codex collector can observe text events, but those events do not supply reliable per-token counts. A valid sample requires at least 64 non-reasoning output tokens and 0.5 seconds of output. [Measurement details](docs/output-speed.md)
+**Speed updates when a response has complete usage data.** The page reports the number of output records and how many responses have a verifiable rate. Duplicate responses count once. Conflicting timings still contribute to usage totals. The local Codex collector can observe text events, but those events do not supply reliable per-token counts. A valid sample requires at least 64 non-reasoning output tokens and 0.5 seconds of output. [Measurement details](docs/output-speed.md)
 
 ### Token Activity
 
-- Filter directly by tool, environment, and original model ID. Additional filters include the launcher (such as Multica), access method, and model provider. Filters apply to the current report. Configure collection in **Settings → Collection Sources (采集来源)**.
-- Donut charts show the shares by source, model, and input caching. Hover to see a percentage or select a segment to filter the view.
-- Trae distinguishes models provided by Trae from models connected through an API. Each channel can be filtered by model. Older records with insufficient evidence retain their unknown attribution.
+- Combine the provider, agent, and device filters, then search for a model. The Multica filter shows only usage orchestrated by Multica. Manage configured logs in **Settings → Collection Sources (采集来源)**.
+- The model ranking shows token counts and shares of the filtered total. Expand the top five to see every model or select a row to filter by it. The input cache chart shows the cache breakdown.
+- Official API usage groups by provider using exact published model IDs and recorded access information. Hosted, proxied, and custom models group under the agent that recorded the usage, with their model names preserved.
 - SSH devices show their names, connection aliases, and usage. Aliases for the same device are deduplicated by device identity. New devices start unselected. Deselecting a device preserves its history so its usage can be included again later.
 - SSH collection uses existing connection settings to read metrics on the remote machine, without installing Quota there or setting up a shared directory. SSH sources and Quota sync clients are shown separately, along with connection failures and collection progress.
 

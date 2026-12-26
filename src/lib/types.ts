@@ -411,7 +411,15 @@ export interface SshHostDiscovery { hosts: string[]; warnings: string[] }
 export interface SshDevice { host:string; home:string; deviceId:string; name:string; included:boolean; aliases:string[]; error?:string }
 export interface SshIdentity { host:string; home:string; deviceId:string; name:string; error:string|null }
 export interface ActivityOptions { deviceId: string; deviceName: string; autoCollect: boolean; collectIntervalSeconds: number; syncAccounts: boolean; codexHome: string; zcodeHome: string; harnessHome: string; multicaEnabled: boolean; multicaWorkspaceRoot: string; traeHome: string; traeEnabled: boolean; syncDir: string; codexSshHost?: string; codexSshHome?: string; codexSshDevices?:SshDevice[] }
-export interface ActivityFilters { software:string; launcher:string; environment:string; access:string; vendor:string }
+export interface ActivityClassification { group: string; software?: string }
+export interface ActivityFilters {
+  software?: string;
+  launcher: string;
+  environment: string;
+  access?: string;
+  vendor?: string;
+  classification?: ActivityClassification;
+}
 export interface ActivityEnvironment { id:string; name:string; kind:"local"|"ssh"|"wsl"|"mounted"|"imported"; target:string; home:string; identityRoot?:string; included:boolean; legacy:boolean }
 export interface ActivityInstance { id:string; software:string; environment:string; root:string; enabled:boolean; launcher:string; access:string; format:string; legacy:boolean; revision?:number }
 export interface ActivityWorkspace { schema:number; environments:ActivityEnvironment[]; instances:ActivityInstance[] }
@@ -421,7 +429,7 @@ export interface ActivityRepair { changes:number; intercepted:number; feedbackBl
 export interface ActivityWorkspaceReport { workspace:ActivityWorkspace; definitions:ActivitySourceDefinition[]; statuses:ActivitySourceStatus[]; errors?:string[]; repair:ActivityRepair; autoCollect:boolean; collectIntervalSeconds:number; multicaEnabled:boolean; multicaWorkspaceRoot:string }
 export interface ActivityDetail { software:string; launcher:string; environment:string; access:string; model:string; vendor:string; tokens:ActivityTokens; calls:number; sessions:number }
 export interface ActivityFacets { softwares:ActivityGroup[]; launchers:ActivityGroup[]; environments:ActivityGroup[]; accesses:ActivityGroup[]; vendors:ActivityGroup[] }
-export interface ActivityReport { options: ActivityOptions; devices: {id: string; name: string}[]; totals: ActivityGroup; models: ActivityGroup[]; availableModels: ActivityGroup[]; tools: ActivityGroup[]; agents: ActivityGroup[]; daily: ActivityGroup[]; hourly: ActivityGroup[]; sources: ActivityGroup[]; channels: ActivityGroup[]; byDevice: ActivityGroup[]; updatedAt: number | null; errors: string[]; syncErrors: string[]; softwares?:ActivityGroup[]; launchers?:ActivityGroup[]; environments?:ActivityGroup[]; accesses?:ActivityGroup[]; facets?:ActivityFacets; details?:ActivityDetail[]; coverage?:{tokenRecords:number;knownCacheInput:number;allInput:number}; cache?:ActivityGroup[]; cacheDaily?:ActivityGroup[]; cacheHourly?:ActivityGroup[] }
+export interface ActivityReport { options: ActivityOptions; devices: {id: string; name: string}[]; totals: ActivityGroup; models: ActivityGroup[]; availableModels: ActivityGroup[]; tools: ActivityGroup[]; agents: ActivityGroup[]; daily: ActivityGroup[]; hourly: ActivityGroup[]; sources: ActivityGroup[]; channels: ActivityGroup[]; byDevice: ActivityGroup[]; updatedAt: number | null; errors: string[]; syncErrors: string[]; softwares?:ActivityGroup[]; launchers?:ActivityGroup[]; environments?:ActivityGroup[]; accesses?:ActivityGroup[]; facets?:ActivityFacets; details?:ActivityDetail[]; coverage?:{tokenRecords:number;knownCacheInput:number;allInput:number}; cache?:ActivityGroup[]; cacheDaily?:ActivityGroup[]; cacheHourly?:ActivityGroup[]; classification?:{categories:ActivityGroup[];softwares:ActivityGroup[]} }
 
 export interface AccountSyncCandidate { id: string; provider: string; label: string; createdAt: string; pending: boolean }
 export interface ActivityStorage { bytes: number; files: number; legacyFiles: number; ownLegacyFiles: number; legacyCompatibility: boolean }

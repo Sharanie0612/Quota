@@ -8,11 +8,13 @@ export type ActivitySelection = { query: string; range: ActivityRange };
 
 export function useActivityReport(filters: ActivityFilters, days: string, model: string, selection: ActivitySelection | null) {
   const modelScope = JSON.stringify([filters, days]);
+  const categoryScope = JSON.stringify([filters.launcher, filters.environment, days]);
   const query = JSON.stringify([filters, days, model]);
   const read = useCallback(async () => ({
     scope: modelScope,
+    categoryScope,
     report: await api.getActivity("", "", Number(days), model, "", "", filters),
-  }), [modelScope, filters, days, model]);
+  }), [modelScope, categoryScope, filters, days, model]);
   const overview = useReportQuery(query, read, { pollMs: 15_000 });
   const data = overview.data?.report;
 
@@ -43,6 +45,8 @@ export function useActivityReport(filters: ActivityFilters, days: string, model:
     query, modelScope, range, data, loading: overview.loading, readError: overview.error,
     load: overview.reload, rangeError: detail.error, detailData: range ? detail.data : data,
     choices: data ?? overview.previous?.report,
+    classifiedChoices: data?.classification ??
+      (overview.previous?.categoryScope === categoryScope ? overview.previous.report.classification : undefined),
     availableModels: data?.availableModels ?? (overview.previous?.scope === modelScope ? overview.previous.report.availableModels : []) ?? [],
     busy, syncError, refresh,
   };

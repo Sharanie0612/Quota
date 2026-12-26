@@ -176,7 +176,13 @@ pub fn apply(db:&mut Connection,host:&str,home:&str,bytes:&[u8],errors:&mut Vec<
                     // The remote digest uses the full original counter object;
                     // unknown future fields never have to leave the host.
                     let id=value.get("metricId").and_then(Value::as_str).ok_or("SSH 指标缺少去重标识")?;
-                    event.id=id.to_string();if merge_metric(&tx,&event,true)?{changed+=1}
+                    event.id = id.to_string();
+                    if let Some(hint) = c.api_hint {
+                        let mut origin = super::sources::native_origin("codex", &response.device_id, false, "ssh", "unknown");
+                        origin.api_hint = Some(hint);
+                        event.origin = Some(origin);
+                    }
+                    if merge_metric(&tx, &event, true)? { changed += 1 }
                 } else if value.get("type").and_then(Value::as_str)==Some("event_msg") && c.session.is_empty() {
                     return Err("SSH 会话缺少标识，已保留原进度".into());
                 }

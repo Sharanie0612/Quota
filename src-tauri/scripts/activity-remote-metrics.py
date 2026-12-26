@@ -91,6 +91,10 @@ def project(value, format):
         fields = {}
         if kind == "session_meta":
             fields = {key: text(p[key]) for key in ("id", "session_id", "parent_thread_id") if isinstance(p.get(key), str)}
+            provider = p.get("model_provider")
+            if isinstance(provider, str) and provider.strip():
+                relays = ("azure", "openrouter", "ollama", "bedrock", "vertex", "lmstudio")
+                fields["quota_api_hint"] = "thirdParty" if provider.strip().lower() in relays else "api"
             if type(p.get("subagent_history_start_ordinal")) is int:
                 fields["subagent_history_start_ordinal"] = p["subagent_history_start_ordinal"]
         elif kind == "turn_context":

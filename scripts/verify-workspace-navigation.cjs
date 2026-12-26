@@ -95,7 +95,7 @@ async function main() {
 
     await go('Token 活动');
     const total = page.locator('.activity-summary-primary b');
-    await page.waitForFunction(() => document.querySelector('.activity-summary-primary b')?.getAttribute('title') === '76,000');
+    await page.waitForFunction(() => document.querySelector('.activity-summary-primary b')?.getAttribute('title') === '89,000');
     const initial = await count('get_activity');
     await hold('get_activity');
     await emit();
@@ -104,21 +104,22 @@ async function main() {
     assert.equal(await count('get_activity'), initial + 1);
     await release('get_activity');
     await page.waitForFunction(n => window.probe.stats.get_activity.count === n && window.probe.stats.get_activity.active === 0, initial + 2);
+    const beforeScope = await count('get_activity');
     await hold('get_activity');
     await emit();
-    const software = page.getByLabel('统计软件', { exact: true });
-    await software.selectOption('codex');
-    await software.selectOption('claude');
+    const vendor = page.getByLabel('统计模型厂商',{exact:true});
+    await vendor.selectOption('official/custom');
+    await vendor.selectOption('official/anthropic');
     await emit();
-    assert.equal(await count('get_activity'), initial + 3);
+    assert.equal(await count('get_activity'), beforeScope + 1);
     await release('get_activity');
-    await page.waitForFunction(() => document.querySelector('.activity-summary-primary b')?.getAttribute('title') === '1,000');
-    assert.equal(await count('get_activity'), initial + 4);
+    await page.waitForFunction(() => document.querySelector('.activity-summary-primary b')?.getAttribute('title') === '9,000');
+    assert.equal(await count('get_activity'), beforeScope + 2);
     assert.equal(await page.evaluate(() => window.probe.stats.get_activity.peak), 1);
     await page.evaluate(() => { window.probe.failures.get_activity = true; });
     await emit();
     await page.getByText('统计读取未完成', { exact: true }).waitFor();
-    assert.equal(await total.getAttribute('title'), '1,000');
+    assert.equal(await total.getAttribute('title'), '9,000');
     await button('重试读取').click();
     await page.getByText('统计读取未完成', { exact: true }).waitFor({ state: 'detached' });
     const beforeHide = await count('get_activity');

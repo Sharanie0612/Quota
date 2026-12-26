@@ -190,6 +190,8 @@ pub struct Cursor {
     #[serde(default)] pub origin_stamp:String,
     #[serde(default, skip_serializing_if = "is_false")]
     pub multica: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_hint: Option<sources::ApiHint>,
 }
 impl Cursor {
     fn needs_codex_replay(&self) -> bool { self.speed.version < 1 || self.usage_version < CODEX_USAGE_REVISION }
@@ -202,6 +204,17 @@ pub fn parse_codex(v: &Value, c: &mut Cursor, device: &str) -> Option<Metric> {
     if outer=="session_meta" {
         c.session=p.get("session_id").and_then(Value::as_str).filter(|s|!s.trim().is_empty())
             .or_else(||p.get("id").and_then(Value::as_str)).unwrap_or("").to_string();
+        c.api_hint = p.get("model_provider").and_then(Value::as_str)
+            .filter(|name| !name.trim().is_empty())
+            .map(|name| match name.trim().to_ascii_lowercase().as_str() {
+                "azure" | "openrouter" | "ollama" | "bedrock" | "vertex" | "lmstudio" => sources::ApiHint::ThirdParty,
+                _ => sources::ApiHint::Api,
+            })
+            .or_else(|| match p.get("quota_api_hint").and_then(Value::as_str) {
+                Some("thirdParty") => Some(sources::ApiHint::ThirdParty),
+                Some("api") => Some(sources::ApiHint::Api),
+                _ => None,
+            });
         c.inherited_until=p.get("subagent_history_start_ordinal").and_then(Value::as_u64);
         c.agent=if p.get("parent_thread_id").is_some_and(|x| !x.is_null()) { "子 Agent" } else { "主 Agent" }.into();
         return None;
@@ -210,6 +223,8 @@ pub fn parse_codex(v: &Value, c: &mut Cursor, device: &str) -> Option<Metric> {
     let inner=p.get("type").and_then(Value::as_str).unwrap_or("");
     let inherited=c.inherited_until.is_some_and(|n| v.get("ordinal").and_then(Value::as_u64).is_some_and(|i| i<n));
     if outer=="event_msg" && inner=="token_count" {
+        // Even an empty, inherited or duplicate notification ends this pairing.
+        let pending = c.speed.take_usage();
         let raw=p.get("info")?.get("total_token_usage")?;
         if raw.is_null() { return None; }
         let total=Tokens::codex(raw);
@@ -228,7 +243,10 @@ pub fn parse_codex(v: &Value, c: &mut Cursor, device: &str) -> Option<Metric> {
         } else { cumulative_delta };
         // Timestamp + cumulative counters also deduplicate history copied into forks.
         let id=hash(&format!("codex:tokens:{timestamp}:{}", serde_json::to_string(raw).ok()?));
-        let speed=c.speed.take(delta.output,delta.reasoning);
+        let speed = pending.filter(|(output, reasoning, sample)| {
+            *output == delta.output && *reasoning == delta.reasoning
+                && p.get("response_id").and_then(Value::as_str).is_none_or(|id| hash(id) == sample.request_id)
+        }).map(|(_, _, sample)| sample);
         return Some(Metric { origin:None, id, device:device.into(), source:"codex".into(),multica:c.multica,harness_identity:0,codex_usage_version:CODEX_USAGE_REVISION,revision:0, session:label(&c.session), model:if c.model.is_empty(){"未知模型".into()}else{c.model.clone()},agent:c.agent.clone(),tool:String::new(),timestamp,kind:"tokens".into(),channel:String::new(),speed,tokens:delta });
     }
     if outer=="response_item" && matches!(inner,"function_call"|"custom_tool_call") && !inherited {
@@ -285,9 +303,16 @@ pub fn merge_metric(db:&Connection, event:&Metric, local:bool) -> Result<bool,St
     let mut next=event.clone();
     next.device=owner;
     let mut origin=event.origin.clone();
+    let mut previous_speed=None;
     if let Some(text)=&old {
         let previous:Metric=serde_json::from_str(text).map_err(|_| "统计记录损坏")?;
+        previous_speed=previous.speed.clone();
         if let Some(old)=&previous.origin {let incoming=origin.clone();if incoming.as_ref().is_none_or(|new|old.rank()>new.rank()){origin=Some(old.clone());}if let Some(context)=&mut origin{if context.access=="unknown"{if let Some(known)=incoming.as_ref().filter(|o|o.access!="unknown").or_else(||(old.access!="unknown").then_some(old)){context.access=known.access.clone();}}}}
+        if let Some(context) = &mut origin {
+            context.api_hint = context.api_hint
+                .max(event.origin.as_ref().and_then(|source| source.api_hint))
+                .max(previous.origin.as_ref().and_then(|source| source.api_hint));
+        }
         let multica = next.multica || previous.multica;
         // Replays by old clients cannot erase a measured speed. Resolve duplicate
         // timings deterministically so copied logs converge on every device.
@@ -332,6 +357,13 @@ pub fn merge_metric(db:&Connection, event:&Metric, local:bool) -> Result<bool,St
     // Older readers can keep revision while max-merging the old amount. The
     // explicit correction wins even on the first import of a relay.
     if next.superseded_zcode() {next.tokens=Tokens::default();next.speed=None;}
+    // Prefer a sample that reconciles with the final ledger counters even if an
+    // older peer supplied a partial sample with a lexicographically smaller ID.
+    if next.speed.as_ref().is_some_and(|s| !s.measures(&next)) {
+        if let Some(exact)=event.speed.iter().chain(previous_speed.iter()).find(|s| s.measures(&next)) {
+            next.speed=Some(exact.clone());
+        }
+    }
     // A pre-fix speed sample may have used the inflated output counter.
     if next.speed.as_ref().is_some_and(|sample| !sample.valid(&next)) {
         next.speed=event.speed.clone().filter(|sample| sample.valid(&next));
@@ -367,12 +399,12 @@ fn collect_codex_file(db:&mut Connection,path:&Path,device:&str,multica:bool) ->
     let mut count=0;
     let key=path.to_string_lossy().to_string(); let mut c=cursor(db,&key)?;
     let known_multica = c.multica;
-    // Replay to correct old IDs or add the origin to a previously collected log.
-    if c.needs_codex_replay() || c.origin_version<1 || (multica && !known_multica) { c=Cursor::default(); }
+    // Preserve event IDs when replaying older logs to attach provider evidence.
+    if c.needs_codex_replay() || c.origin_version<2 || (multica && !known_multica) { c=Cursor::default(); }
     let mut f=fs::File::open(path).map_err(|_| "部分 Codex 会话暂时无法读取")?;
     let size=f.metadata().map_err(|_| "无法读取会话大小")?.len();
     if size<c.offset { c=Cursor::default(); }
-    c.speed.version=1;c.usage_version=CODEX_USAGE_REVISION;c.origin_version=1;
+    c.speed.version=1;c.usage_version=CODEX_USAGE_REVISION;c.origin_version=2;
     c.multica = multica || known_multica;
     if size==c.offset {return Ok(0)}
     f.seek(SeekFrom::Start(c.offset)).map_err(|_| "读取会话进度失败")?;
@@ -381,7 +413,14 @@ fn collect_codex_file(db:&mut Connection,path:&Path,device:&str,multica:bool) ->
     loop { line.clear();let n=reader.read_until(b'\n',&mut line).map_err(|_| "读取 Codex 会话失败")?;if n==0||line.last()!=Some(&b'\n'){break}
         c.offset+=n as u64;
         if line.len()>32*1024*1024 {continue}
-        if let Ok(v)=serde_json::from_slice::<Value>(&line){if let Some(mut e)=parse_codex(&v,&mut c,device){e.origin=Some(sources::native_origin("codex",device,c.multica,"local","unknown"));if merge_metric(&tx,&e,true)?{count+=1}}}
+        if let Ok(value) = serde_json::from_slice::<Value>(&line) {
+            if let Some(mut event) = parse_codex(&value, &mut c, device) {
+                let mut origin = sources::native_origin("codex", device, c.multica, "local", "unknown");
+                origin.api_hint = c.api_hint;
+                event.origin = Some(origin);
+                if merge_metric(&tx, &event, true)? { count += 1; }
+            }
+        }
     }
     save_cursor(&tx,&key,&c)?;tx.commit().map_err(|_| "保存采集进度失败")?;
     Ok(count)
@@ -628,10 +667,13 @@ pub fn cloud_packets(dir: &Path) -> Result<Vec<(String,String)>,String> {
     let names=known_device_names(&db,&o)?;
     let mut stmt=db.prepare("SELECT body FROM metrics WHERE local=1 ORDER BY id").map_err(|_|"读取同步统计失败")?;
     let rows=stmt.query_map([],|r|r.get::<_,String>(0)).map_err(|_|"读取同步统计失败")?;
-    let mut packets=Vec::new(); let mut batches:BTreeMap<u32,Vec<Metric>>=BTreeMap::new();
+    let mut packets=Vec::new(); let mut batches:BTreeMap<(u32,bool),Vec<Metric>>=BTreeMap::new();
     for row in rows {
         let event=serde_json::from_str::<Metric>(&row.map_err(|_|"读取同步统计失败")?).map_err(|_|"统计格式无效")?;
-        let schema=if sources::legacy_wire(&event.source){1}else{2};let events=batches.entry(schema).or_default();events.push(event);
+        let schema = if sources::legacy_wire(&event.source) { 1 } else { 2 };
+        // Older v2 clients can still import every source they recognize.
+        let events = batches.entry((schema, event.source == "antigravity")).or_default();
+        events.push(event);
         if events.len()==1000 { packets.push(cloud_packet(&o,&names,std::mem::take(events))?); }
     }
     for events in batches.into_values(){if !events.is_empty(){packets.push(cloud_packet(&o,&names,events)?);}}
@@ -686,7 +728,9 @@ fn sync(dir:&Path,db:&mut Connection,o:&Options) -> Result<(),String> {
         for (_,id) in &pending {let text:String=db.query_row("SELECT body FROM metrics WHERE id=?1",[id],|r|r.get(0)).map_err(|_| "读取同步统计失败")?;events.push(serde_json::from_str(&text).map_err(|_| "同步统计格式无效")?);}
         let max=pending.last().expect("nonempty").0;
         let (legacy_events,new_events):(Vec<Metric>,Vec<Metric>)=events.into_iter().partition(|e|sources::legacy_wire(&e.source));
-        for (schema,events) in [(1,legacy_events),(2,new_events)]{if events.is_empty(){continue}
+        let (antigravity, compatible): (Vec<_>, Vec<_>) = new_events.into_iter()
+            .partition(|event| event.source == "antigravity");
+        for (schema,events) in [(1,legacy_events),(2,compatible),(2,antigravity)]{if events.is_empty(){continue}
             let packet=Packet {schema,device:OptionsDevice{id:o.device_id.clone(),name:o.device_name.clone()},devices:packet_devices(&names,&events),events};
             let fingerprint=hash(&serde_json::to_string(&packet).map_err(|_| "编码同步统计失败")?);
             let target=if schema==1{own.clone()}else{PathBuf::from(&o.sync_dir).join("quota-activity-v2").join(&o.device_id)};
